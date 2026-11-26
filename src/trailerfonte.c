@@ -16,6 +16,19 @@ static int imdbTizen = -1;   // -1: o que a build diz (NV_REC_URL)
 void trailerfonte_definir_imdb_tizen(int sim) { imdbTizen = sim ? 1 : 0; }
 int  trailerfonte_imdb_tizen(void) { return imdbTizen >= 0 ? imdbTizen : NV_REC_URL[0] != 0; }
 
+#ifndef NV_YT_PROXY_URL
+#define NV_YT_PROXY_URL ""
+#endif
+static int youtubeTpk = -1;
+void trailerfonte_definir_youtube_tpk(int sim) { youtubeTpk = sim ? 1 : 0; }
+int  trailerfonte_youtube_tpk(void) {
+#ifdef NV_TPK
+  return youtubeTpk >= 0 ? youtubeTpk : NV_YT_PROXY_URL[0] != 0;
+#else
+  return youtubeTpk > 0;
+#endif
+}
+
 static int existe(int fonte, int tizen) {
   switch (fonte) {
     case TRF_APPLE:   return 1;
@@ -29,7 +42,7 @@ static int existe(int fonte, int tizen) {
 #if defined(NV_VIDAA) && !defined(NV_UM_FIO)
       return 0;  // mt build: YouTube iframe falha com COEP isolado
 #else
-      return tizen;  // Tizen e VIDAA st: YouTube habilitado
+      return tizen || trailerfonte_youtube_tpk();  // Tizen .wgt, VIDAA st, ou .tpk com proxy
 #endif
     default:          return 0;
   }

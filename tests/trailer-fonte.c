@@ -270,6 +270,21 @@ int main(void) {
   confere("wgt com o desvio ligado: sem IMDb la, Apple -> YouTube", n == 2 && o[0] == TRF_APPLE && o[1] == TRF_YOUTUBE);
   trailerfonte_definir_imdb_primeiro_destaque(0);
 
+#ifdef NV_TPK
+  trailerfonte_definir_youtube_tpk(1);
+  c = todas();
+  c.youtubeIdiomaPreferido = 1;
+  confere(".tpk com proxy YouTube: YouTube dublado vence no destaque",
+          trailerfonte_escolher_destaque(TRF_AUTO, 0, &c, &u, &n) == TRF_ABRE && n == TRF_YOUTUBE);
+  confere(".tpk com proxy YouTube: YouTube dublado vence na tela cheia",
+          trailerfonte_escolher_cheia(TRF_AUTO, 0, 1, &c, &u, &n) == TRF_ABRE && n == TRF_YOUTUBE);
+  confere(".tpk com proxy YouTube: YouTube fixo toca",
+          escolhe(TRF_YOUTUBE, 0, &c, NULL) == TRF_YOUTUBE);
+  confere(".tpk com proxy YouTube: fallback dublado vai para Apple",
+          trailerfonte_depois_dublado(TRF_AUTO, 0, TRF_YOUTUBE) == TRF_APPLE);
+  trailerfonte_definir_youtube_tpk(0);
+#endif
+
   // Atalho do build: le o ajuste gravado.
   ajusteTeste = TRF_YOUTUBE;
   confere("trailerfonte_ajuste le o ajuste", trailerfonte_ajuste() == TRF_YOUTUBE);

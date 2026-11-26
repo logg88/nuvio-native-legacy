@@ -393,7 +393,7 @@ static int    trailerTentado = 0;
 // proximo degrau uma vez.
 static int    trailerEtapa = 0;
 static Uint32 trailerPrazo = 0;
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_TPK)
 // 1 = the chain began with the dubbed YouTube trailer: fallback is Apple -> IMDb.
 static int    trailerDublado = 0;
 // 1 = the chain is the fullscreen "Watch trailer": same fallback, reopened fullscreen.
@@ -517,10 +517,12 @@ static const char *trailerFonte(int k, int *qual, int cheia) {
       c.imdbRespondeu = trailerimdb_respondeu(ci->imdb);
     } else c.imdbRespondeu = 1;
   } else c.appleRespondeu = c.imdbRespondeu = 1;   // sem id nao ha o que esperar
-#ifdef __EMSCRIPTEN__
-  if (k >= 0 && k < extras_n_trailers() && extras_trailer_yt(k)[0]) c.youtube = extras_trailer_yt(k);
-  else if (extras_n_trailers() > 0 && extras_trailer_yt(0)[0]) { k = 0; c.youtube = extras_trailer_yt(0); }
-  c.youtubeIdiomaPreferido = extras_trailer_idioma_preferido(k);
+#if defined(__EMSCRIPTEN__) || defined(NV_TPK)
+  if (tz || trailerfonte_youtube_tpk()) {
+    if (k >= 0 && k < extras_n_trailers() && extras_trailer_yt(k)[0]) c.youtube = extras_trailer_yt(k);
+    else if (extras_n_trailers() > 0 && extras_trailer_yt(0)[0]) { k = 0; c.youtube = extras_trailer_yt(0); }
+    c.youtubeIdiomaPreferido = extras_trailer_idioma_preferido(k);
+  }
 #else
   (void)k;
 #endif
@@ -552,7 +554,7 @@ static const char *trailerFonte(int k, int *qual, int cheia) {
 // A URL que a fonte `qual` tem para o titulo agora, ou NULL. E o degrau
 // seguinte do prazo do fundo (detail_atualizar): la a ordem ja foi decidida,
 // so falta saber se aquela fonte tem o que tocar.
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_TPK)
 static const char *trailerUrlDaFonte(int qual) {
   const CatItem *ci = cat_item(idx);
   switch (qual) {
@@ -2696,7 +2698,7 @@ static void tocarTrailerCheio(int k) {
     GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
     trailerEtapa = 0; trailerPrazo = 0;   // tela cheia: so o teclado fecha
     trailer_abrir(u, tela, ajustes_trailer_som(), 1);
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_TPK)
     // Same deadline/fallback ladder as autoplay (trailerEscada), fullscreen.
     trailerEtapa = qual;
     trailerDublado = qual == TRF_YOUTUBE;
@@ -2704,14 +2706,14 @@ static void tocarTrailerCheio(int k) {
     trailerPrazo = SDL_GetTicks() + NV_TRAILER_PREPARA_MS;
 #endif
   }
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_TPK)
   // SAMSUNG: NUNCA o navegador (#136). O window.open do wgt trocava a
   // pagina do proprio app pelo youtube.com/watch — tocava, mas sem Voltar
   // para o Nuvio. Sem fonte na ordem do ajuste (ex.: "IMDb" fixo e o
   // titulo sem IMDb), o cartao focado ainda e um video do YouTube: toca
   // AQUI, em tela cheia, e o Voltar fecha (trailer_evento).
-  else if (trailer_suportado() && k < extras_n_trailers() &&
-           extras_trailer_yt(k)[0]) {
+  else if (trailer_suportado() && (trailerfonte_tizen() || trailerfonte_youtube_tpk()) &&
+           k < extras_n_trailers() && extras_trailer_yt(k)[0]) {
     GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
     trailerEtapa = 0; trailerPrazo = 0;
     trailer_abrir(extras_trailer_yt(k), tela, ajustes_trailer_som(), 1);
@@ -2721,7 +2723,7 @@ static void tocarTrailerCheio(int k) {
 #endif
 }
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_TPK)
 static void trailerEscada(Uint32 agora, int topo) {
   // O PRAZO. Tocou: o prazo morre (buffering depois de `playing` nao e
   // falha). Nao tocou a tempo, ou o elemento deu erro (trailer_atualizar
@@ -3785,7 +3787,7 @@ static void detail_atualizar_(float dt, Uint32 agora) {
         GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
         trailerTentado = 1;
         trailer_abrir(u, tela, ajustes_trailer_som(), 0);
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_TPK)
         // A etapa e a FONTE aberta (TRF_*), para o prazo saber qual e a
         // proxima na ordem do ajuste (trailerfonte_depois).
         trailerEtapa = qual;
@@ -3795,7 +3797,7 @@ static void detail_atualizar_(float dt, Uint32 agora) {
 #endif
       }
     }
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_TPK)
     trailerEscada(agora, topo);
 #endif
     // trailer_mostra_video: no .tpk a arte fica ate o recorte do zoom

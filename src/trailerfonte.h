@@ -109,6 +109,10 @@ void trailerfonte_definir_imdb_primeiro_destaque(int sim);
 int  trailerfonte_imdb_tizen(void);
 void trailerfonte_definir_imdb_tizen(int sim);
 
+// 1 quando o .tpk nativo tem proxy de YouTube configurado (ajustes_trailer_yt_proxy).
+int  trailerfonte_youtube_tpk(void);
+void trailerfonte_definir_youtube_tpk(int sim);
+
 // Atalhos com o ajuste gravado e a plataforma deste build.
 int  trailerfonte_ajuste(void);
 int  trailerfonte_tizen(void);

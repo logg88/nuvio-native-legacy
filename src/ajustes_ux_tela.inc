@@ -223,10 +223,11 @@ static const Item TELA[] = {
       OPC(AJ_DET_TRAILER),
     ROT("Som e imagem"),
       OPC(AJ_HERO_TRAILER_SOM), OPC(AJ_TRAILER_FONTE),
-#ifdef __EMSCRIPTEN__
-      OPC(AJ_TRAILER_AUDIO),   // the dubbed trailer is a YouTube id: native players cannot play it
+#if defined(__EMSCRIPTEN__) || defined(NV_TPK)
+      OPC(AJ_TRAILER_AUDIO),   // the dubbed trailer is a YouTube id: native players use YouTube only via proxy on TPK
 #endif
 #ifdef NV_TPK
+      OPC(AJ_TRAILER_YT_PROXY),
       OPC(AJ_TRAILER_ZOOM_TPK),
 #endif
       OPC(AJ_LOGO_TRAILER),

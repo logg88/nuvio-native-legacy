@@ -414,8 +414,19 @@ static int bloqueadoMusica;
 void trailer_bloquear_musica(int sim) { bloqueadoMusica = sim; }
 void trailer_abrir(const char *fonte, GfxRect r, int som, int modoCheia) {
   int nova;
+#ifndef __EMSCRIPTEN__
+  char urlProxy[512];
+#endif
   if (bloqueadoMusica) return;
   if (!trailer_suportado() || !fonte || !fonte[0]) return;
+#ifndef __EMSCRIPTEN__
+  if (!strstr(fonte, "://")) {
+    const char *proxy = ajustes_trailer_yt_proxy();
+    if (!proxy[0]) return;
+    snprintf(urlProxy, sizeof urlProxy, "%s/yt/%s.mp4", proxy, fonte);
+    fonte = urlProxy;
+  }
+#endif
   r = naTela(r);
   // SAMSUNG E SEMPRE MUDO, tambem em tela cheia (dono, 22/09/2026: "trailer
   // fica mudo"). A trava fica AQUI, no unico caminho ate o elemento, e nao so

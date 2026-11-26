@@ -725,6 +725,7 @@ typedef enum {
   // Hero logo and information size (0 Normal, 1 Grande, 2 Muito grande). LOCAL, append-only.
   AJ_HERO_TAMANHO,
   AJ_HERO_PASTA_DETALHES, // Device-local folder hero details, append-only; on by default.
+  AJ_TRAILER_YT_PROXY,    // Local YouTube trailer proxy base URL for native TPK; append-only.
   AJ_N
 } OpcaoId;
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -1863,6 +1864,7 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Suavizar degradês", V_DEGRADES, 3),
   ESC("Tamanho do destaque", V_HERO_TAMANHO, 3),       // local: heroSizeLocal
   ESC("Mostrar detalhes da pasta no destaque", V_LIGA, 2),
+  ACAO("Proxy YouTube (trailers)"),
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2196,6 +2198,7 @@ static const char *CHAVE[] = {
   "suavizarDegradesLocal",
   "heroSizeLocal",
   "heroFolderDetailsLocal",
+  "-trailerYtProxy",
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -3733,6 +3736,45 @@ const char *ajustes_trailer_audio(void) {
   int v = valor[AJ_TRAILER_AUDIO];
   return (v > 0 && v < nTrAud) ? TRAUD_COD[v] : "";
 }
+#ifndef NV_YT_PROXY_URL
+#define NV_YT_PROXY_URL ""
+#endif
+static char ytProxyUrl[256] = NV_YT_PROXY_URL;
+static void ytProxyNormalizar(const char *s, char *dst, size_t cap) {
+  size_t i = 0, k;
+  if (!dst || !cap) return;
+  dst[0] = 0;
+  if (!s) return;
+  while (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n') i++;
+  if (!s[i]) return;
+  if (strstr(s + i, "://")) snprintf(dst, cap, "%s", s + i);
+  else snprintf(dst, cap, "http://%s", s + i);
+  k = strlen(dst);
+  while (k && (dst[k - 1] == ' ' || dst[k - 1] == '\t' || dst[k - 1] == '\r' || dst[k - 1] == '\n' || dst[k - 1] == '/'))
+    dst[--k] = 0;
+}
+static void ytProxySincronizar(void) {
+#ifdef NV_TPK
+  trailerfonte_definir_youtube_tpk(ytProxyUrl[0] != 0);
+#endif
+}
+static void ytProxyCarregar(void) {
+  char *t = dados_ler("trailer-yt-proxy.txt");
+  if (t) {
+    ytProxyNormalizar(t, ytProxyUrl, sizeof ytProxyUrl);
+    free(t);
+  } else {
+    ytProxyNormalizar(NV_YT_PROXY_URL, ytProxyUrl, sizeof ytProxyUrl);
+  }
+  ytProxySincronizar();
+}
+static void ytProxyDefinir(const char *s) {
+  ytProxyNormalizar(s, ytProxyUrl, sizeof ytProxyUrl);
+  if (ytProxyUrl[0]) dados_gravar("trailer-yt-proxy.txt", ytProxyUrl);
+  else dados_apagar("trailer-yt-proxy.txt");
+  ytProxySincronizar();
+}
+const char *ajustes_trailer_yt_proxy(void) { return ytProxyUrl; }
 int   ajustes_trailer_fonte(void)     { int v = valor[AJ_TRAILER_FONTE]; return (v >= 0 && v < nValores(AJ_TRAILER_FONTE)) ? v : 0; }
 int  ajustes_envio_auto(void)         { return lig(AJ_ENVIO_AUTO); }
 int  ajustes_menu_explorar(void)      { return lig(AJ_MENU_EXPLORAR); }
@@ -4784,6 +4826,7 @@ void ajustes_dir(const char *dir) {
   p2pCarregar();
   ppCarregar();
   pstCarregar();
+  ytProxyCarregar();
   fontefalha_dir(dirAjustes);
   ajustes_provedores_abrir_sessao();
   // ANTES DO LACO, e nao so no fim (#129): limita() confere as duas linhas de
@@ -6079,6 +6122,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_MEDIDOR:        /* o medidor e da GPU desta TV; o web nao tem */
     case AJ_COLECAO_EXIBICAO: /* por perfil neste aparelho, sem par na conta */
     case AJ_TRAILER_AUDIO:  /* o web nao tem */
+    case AJ_TRAILER_YT_PROXY: /* proxy local do .tpk */
     case AJ_TAMANHO_UI:     /* o tamanho e desta tela, e o web nao tem */
     case AJ_TAMANHO_AJUSTES:
     case AJ_ESCALA_TEXTO:   /* text/component scale is this screen's, the web has none */
@@ -6733,7 +6777,7 @@ static int foraDestaPlataforma(int op) {
   if (op == AJ_DET_TRAILER_SOM) return 1;
 #ifndef __EMSCRIPTEN__
   // O trailer dublado e um id do YouTube: o player nativo nao toca.
-  if (op == AJ_TRAILER_AUDIO) return 1;
+  if (op == AJ_TRAILER_AUDIO || op == AJ_TRAILER_YT_PROXY) return 1;
 #endif
 #ifndef NV_TPK
   if (op == AJ_TRAILER_ZOOM_TPK || op == AJ_AUDIO_OFFSET) return 1;
@@ -7221,6 +7265,7 @@ static const char *textoLeitura(int op) {
   if (op >= AJ_PX_ENTRAR && op <= AJ_PX_SAIR) return pxTexto(op);
   if (op == AJ_P2P_URL) return p2pEndereco[0] ? p2pEndereco : i18n("Não configurado");
   if (op == AJ_CURADORIA_URL) return curadoria_url()[0] ? curadoria_url() : i18n("Não configurado");
+  if (op == AJ_TRAILER_YT_PROXY) return ytProxyUrl[0] ? ytProxyUrl : i18n("Não configurado");
   if (op == AJ_P2P_TESTAR) return p2pTesteTexto();
   if (op >= AJ_POSTER_INST && op <= AJ_POSTER_TESTAR) return pstTexto(op);
   if (debIdx(op) >= 0) return debValor(op);
@@ -7906,6 +7951,7 @@ static const char *ajudaOpcaoBase(int op) {
 #endif
     case AJ_TRAILER_QUAL: return "Definição do vídeo do trailer. Máxima usa a maior que existir para o título; as outras são um teto, para conexões mais lentas.";
     case AJ_TRAILER_AUDIO: return "Idioma do áudio do trailer. Automático segue o idioma da interface; Original usa o idioma do título; ou escolha um idioma. Sem trailer nele, cai no inglês.";
+    case AJ_TRAILER_YT_PROXY: return "Endereço do servidor local que converte trailers do YouTube em MP4 (ex.: http://192.168.1.5:8080). Quando configurado, libera trailers do YouTube no idioma escolhido. Vazio desliga.";
     case AJ_TRAILER_ASPECTO: return "Quanto o trailer é ampliado para encher a tela. Zoom cinema tira a tarja preta de um trailer de cinema; Original mostra o quadro inteiro, com tarja.";
     case AJ_TRAILER_FONTE:
       // O que cada TV toca (trailerfonte.c, existe): a ajuda nomeia a fonte que
@@ -9976,6 +10022,12 @@ static void eventoTela(const SDL_Event *e) {
                         299, CUR_ALFA_URL, curadoria_url()[0] ? curadoria_url() : NULL);
       return;
     }
+    if (focoOp == AJ_TRAILER_YT_PROXY) {
+      stCampo = focoOp;
+      teclado_abrir_com("Proxy YouTube (trailers)", "Ex.: http://192.168.1.5:8080. Vazio desliga.",
+                        255, CUR_ALFA_URL, ytProxyUrl[0] ? ytProxyUrl : NULL);
+      return;
+    }
     if (focoOp >= AJ_JF_SERVIDOR && focoOp <= AJ_JF_SAIR) { jfAtivar(focoOp); return; }
     if (focoOp >= AJ_EM_SERVIDOR && focoOp <= AJ_EM_SAIR) { emAtivar(focoOp); return; }
     if (focoOp >= AJ_PX_ENTRAR && focoOp <= AJ_PX_SAIR) { pxAtivar(focoOp); return; }
@@ -10099,6 +10151,10 @@ void ajustes_atualizar(float dt, Uint32 agora) {
       else if (stCampo == AJ_CURADORIA_URL) {
         int e = curadoria_definir_url(teclado_texto());
         uxNotificar(e ? "Ajuste salvo nesta TV." : "endereço inválido");
+      }
+      else if (stCampo == AJ_TRAILER_YT_PROXY) {
+        ytProxyDefinir(teclado_texto());
+        uxNotificar("Ajuste salvo nesta TV.");
       }
       else if (stCampo == AJ_FILTRO_GRUPOS) ffGruposDefinir(teclado_texto());
       else if (stCampo == AJ_FONTE_REGEX_PADRAO) {
@@ -10254,14 +10310,7 @@ static int nValores(int op) {
   if (op == AJ_PLAYER_EXTERNO) return 3 + ppN();
   if (op == AJ_PLAYER_ANIME) return 4 + ppN();
   if (op == AJ_URL_LISTA) return 1 + urlN;
-#ifndef __EMSCRIPTEN__
-  // "YouTube" (o 4o valor) so toca no .wgt da Samsung (trailerfonte.c, existe).
-  // Aqui ele era escolhivel e deixava a TV sem trailer nenhum: sem trailer no
-  // destaque e sem botao Trailer na pagina (#204, log da 1.6.5: "detalhe: sem
-  // trailer (ajuste 3, apple tem, imdb tem, youtube n/a)"). Fora da lista, o 3
-  // ja gravado le como fora da faixa e fica o padrao, Automatico (limita).
-  if (op == AJ_TRAILER_FONTE) return 3;
-#endif
+  if (op == AJ_TRAILER_FONTE && !trailerfonte_tizen() && !trailerfonte_youtube_tpk()) return 3;
   return OPCOES[op].n;
 }
 
@@ -10785,7 +10834,7 @@ static AjPreview familiaPreviaOpcao(int op) {
     case AJ_DET_DATA_CHEIA: case AJ_DET_VEU: case AJ_DET_TRAILER_AUTO:
     case AJ_DET_TRAILER_SOM:
     case AJ_TRAILER_QUAL: case AJ_TRAILER_ASPECTO: case AJ_TRAILER_FONTE: case AJ_TRAILER_ZOOM_TPK:
-    case AJ_TRAILER_AUDIO:
+    case AJ_TRAILER_AUDIO: case AJ_TRAILER_YT_PROXY:
       return AJPV_DETALHE;
     case AJ_EXPANDIR: case AJ_EXPANDIR_ATRASO: case AJ_NAV_RAPIDA:
     case AJ_BORDA_FOCO:

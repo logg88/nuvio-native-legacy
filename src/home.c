@@ -5982,7 +5982,7 @@ static void desenhaAtalhos(int r, float y) {
 }
 
 static const char *heroTrailerYoutube(const char *imdb) {
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_TPK)
   size_t j, tam;
   if (!extras_hero_trailer_obter(imdb, heroTrailerYoutubeId,
                                  sizeof heroTrailerYoutubeId)) return NULL;
@@ -6322,21 +6322,16 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
     } else c.imdbRespondeu = 1;
     if(heroTrailerFalhas&(1u<<TRF_APPLE)){c.apple=NULL;c.appleRespondeu=1;c.appleFalhou=1;}
     if(heroTrailerFalhas&(1u<<TRF_IMDB)){c.imdb=NULL;c.imdbRespondeu=1;}
-#ifdef __EMSCRIPTEN__
-    // SEM YOUTUBE NO DESTAQUE DA SAMSUNG (#136). O iframe do embed custa
-    // segundos de fio principal nesta TV — registro da AU7000: raf-max=1034
-    // ms, longtask-max=934 ms atribuido ao iframe, FPS=6.7 — e depois cai no
-    // erro 153 ("Video player configuration error") e o hero fecha sem
-    // `playing` aos 6,5 s. O destaque troca a cada seta: e o pior lugar para
-    // ele. Aqui so <video> (Apple, IMDb); o YouTube fica na pagina do titulo.
-    // A lista do TMDB ainda e pedida (heroTrailerYoutube), mas so abre o
-    // trailer no idioma escolhido em "Audio do trailer"; ate o TMDB responder
-    // (ou a janela vencer) o ingles da Apple/IMDb espera.
-    c.youtubeIdiomaPreferido = extras_hero_trailer_idioma_preferido(ci->imdb);
-    if (c.youtubeIdiomaPreferido < 0 && venceu) c.youtubeIdiomaPreferido = 0;
-    c.youtube = c.youtubeIdiomaPreferido > 0 ? heroTrailerYoutube(ci->imdb) : NULL;
-    if (heroTrailerFalhas & (1u << TRF_YOUTUBE)) { c.youtube = NULL; c.youtubeIdiomaPreferido = 0; }
-    c.youtubeRespondeu = 1;
+#if defined(__EMSCRIPTEN__) || defined(NV_TPK)
+    if (trailerfonte_tizen() || trailerfonte_youtube_tpk()) {
+      c.youtubeIdiomaPreferido = extras_hero_trailer_idioma_preferido(ci->imdb);
+      if (c.youtubeIdiomaPreferido < 0 && venceu) c.youtubeIdiomaPreferido = 0;
+      c.youtube = c.youtubeIdiomaPreferido > 0 ? heroTrailerYoutube(ci->imdb) : NULL;
+      if (heroTrailerFalhas & (1u << TRF_YOUTUBE)) { c.youtube = NULL; c.youtubeIdiomaPreferido = 0; }
+      c.youtubeRespondeu = 1;
+    } else {
+      c.youtubeRespondeu = venceu;
+    }
 #else
     c.youtubeRespondeu = venceu;
 #endif
