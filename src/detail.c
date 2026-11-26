@@ -499,6 +499,23 @@ static TrailerCinema trailerCinema;
 static char trailerCheiaLogada[32];
 #endif
 static int trailerSemFonteLogado = 0;
+static int trailerAnoMeta(const char *meta) {
+  for (const char *p = meta; p && p[0] && p[1] && p[2] && p[3]; p++) {
+    if ((p[0] == '1' || p[0] == '2') && p[1] >= '0' && p[1] <= '9' &&
+        p[2] >= '0' && p[2] <= '9' && p[3] >= '0' && p[3] <= '9') {
+      int y = (p[0] - '0') * 1000 + (p[1] - '0') * 100 + (p[2] - '0') * 10 + (p[3] - '0');
+      if (y >= 1920 && y <= 2099) return y;
+    }
+  }
+  return 0;
+}
+static void trailerDefinirCtxItem(const CatItem *ci) {
+  char aud[3] = "";
+  if (!ci) { trailer_definir_contexto("", 0, "", ""); return; }
+  extras_trailer_audio_iso(aud);
+  trailer_definir_contexto(ci->titulo, trailerAnoMeta(ci->meta), aud[0] ? aud : "it", ci->tipo);
+}
+
 static const char *trailerFonte(int k, int *qual, int cheia) {
   const CatItem *ci = cat_item(idx);
   TrailerCandidatos c;
@@ -522,6 +539,14 @@ static const char *trailerFonte(int k, int *qual, int cheia) {
     if (k >= 0 && k < extras_n_trailers() && extras_trailer_yt(k)[0]) c.youtube = extras_trailer_yt(k);
     else if (extras_n_trailers() > 0 && extras_trailer_yt(0)[0]) { k = 0; c.youtube = extras_trailer_yt(0); }
     c.youtubeIdiomaPreferido = extras_trailer_idioma_preferido(k);
+    if (!tz && trailerfonte_youtube_tpk() && !extras_carregando() && c.youtubeIdiomaPreferido == 0) {
+      char aud[3] = "";
+      extras_trailer_audio_iso(aud);
+      if (aud[0] && strncmp(aud, "en", 2) != 0 && ci && ci->titulo[0]) {
+        c.youtube = "search";
+        c.youtubeIdiomaPreferido = 1;
+      }
+    }
   }
 #else
   (void)k;
@@ -2697,13 +2722,14 @@ static void tocarTrailerCheio(int k) {
   if (u) {
     GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
     trailerEtapa = 0; trailerPrazo = 0;   // tela cheia: so o teclado fecha
+    trailerDefinirCtxItem(cat_item(idx));
     trailer_abrir(u, tela, ajustes_trailer_som(), 1);
 #if defined(__EMSCRIPTEN__) || defined(NV_TPK)
     // Same deadline/fallback ladder as autoplay (trailerEscada), fullscreen.
     trailerEtapa = qual;
     trailerDublado = qual == TRF_YOUTUBE;
     trailerEtapaCheia = 1;
-    trailerPrazo = SDL_GetTicks() + NV_TRAILER_PREPARA_MS;
+    trailerPrazo = SDL_GetTicks() + (qual == TRF_YOUTUBE ? 14000u : NV_TRAILER_PREPARA_MS);
 #endif
   }
 #if defined(__EMSCRIPTEN__) || defined(NV_TPK)
@@ -2755,9 +2781,10 @@ static void trailerEscada(Uint32 agora, int topo) {
       if (trailer_aberto()) trailer_fechar();
       if (seg) {
         GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
+        trailerDefinirCtxItem(cat_item(idx));
         trailer_abrir(seg, tela, ajustes_trailer_som(), trailerEtapaCheia);
         trailerEtapa = prox;
-        trailerPrazo = agora + NV_TRAILER_PREPARA_MS;
+        trailerPrazo = agora + (prox == TRF_YOUTUBE ? 14000u : NV_TRAILER_PREPARA_MS);
       } else { trailerEtapa = -1; trailerPrazo = 0; }
     } else if (!trailer_aberto() && !errou) {
       trailerEtapa = 0; trailerPrazo = 0;   // fechou por fim ou por navegacao
@@ -3786,6 +3813,7 @@ static void detail_atualizar_(float dt, Uint32 agora) {
       if (u) {
         GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
         trailerTentado = 1;
+        trailerDefinirCtxItem(cat_item(idx));
         trailer_abrir(u, tela, ajustes_trailer_som(), 0);
 #if defined(__EMSCRIPTEN__) || defined(NV_TPK)
         // A etapa e a FONTE aberta (TRF_*), para o prazo saber qual e a
@@ -3793,7 +3821,7 @@ static void detail_atualizar_(float dt, Uint32 agora) {
         trailerEtapa = qual;
         trailerDublado = qual == TRF_YOUTUBE;
         trailerEtapaCheia = 0;
-        trailerPrazo = agora + NV_TRAILER_PREPARA_MS;
+        trailerPrazo = agora + (qual == TRF_YOUTUBE ? 14000u : NV_TRAILER_PREPARA_MS);
 #endif
       }
     }

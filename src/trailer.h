@@ -35,6 +35,7 @@ int  trailer_suportado(void);
 // `cheia` marca o modo de tela
 // cheia com teclado proprio.
 void trailer_abrir(const char *fonte, GfxRect r, int som, int cheia);
+void trailer_definir_contexto(const char *titulo, int ano, const char *lang, const char *tipo);
 void trailer_rect(GfxRect r);
 // O proximo trailer_abrir (e os trailer_rect dele) toca DENTRO DE UM CARTAZ da
 // home (modo "No card"). So muda algo no .tpk: la o recorte de fonte vira um

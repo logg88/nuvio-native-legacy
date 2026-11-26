@@ -2525,18 +2525,12 @@ int home_iniciar(const char *dirArte) {
 // mesma regra do vertudo (vizinhoNaLinha): largura e rolagem diferentes
 // entre fileiras entram na conta, e nColunas limita o pouso ao que existe.
 static int focoVertical(int dy) {
-  int rAntes = foco.fileira;
-  float cx = homeFileiraX(rAntes, foco.coluna) + larguraFil(rAntes) * 0.5f;
   if (!focus_mover(&foco, 0, dy)) return 0;
   int r = foco.fileira;
-  int melhor = foco.coluna;
   if (fileiras[r].tipo == FILEIRA_HEROI_DIVIDIDO) return 1;   // o painel nao tem x de coluna
-  for (int c = 0; c < foco.nColunas[r]; c++) {
-    if (fabsf(homeFileiraX(r, c) + larguraFil(r) * 0.5f - cx) <
-        fabsf(homeFileiraX(r, melhor) + larguraFil(r) * 0.5f - cx)) melhor = c;
-  }
-  foco.coluna = melhor;
-  if (r < FOCUS_MAX_FILEIRAS) foco.colunaLembrada[r] = melhor;
+  foco.coluna = 0;
+  if (r < FOCUS_MAX_FILEIRAS) foco.colunaLembrada[r] = 0;
+  if (r >= 0 && r < MAX_FIL) { scrollX[r] = 0.0f; velX[r] = 0.0f; }
   return 1;
 }
 
@@ -6327,6 +6321,14 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
       c.youtubeIdiomaPreferido = extras_hero_trailer_idioma_preferido(ci->imdb);
       if (c.youtubeIdiomaPreferido < 0 && venceu) c.youtubeIdiomaPreferido = 0;
       c.youtube = c.youtubeIdiomaPreferido > 0 ? heroTrailerYoutube(ci->imdb) : NULL;
+      if (!trailerfonte_tizen() && trailerfonte_youtube_tpk() && c.youtubeIdiomaPreferido == 0 && ci->titulo[0]) {
+        char aud[3] = "";
+        extras_trailer_audio_iso(aud);
+        if (aud[0] && strncmp(aud, "en", 2) != 0) {
+          c.youtube = "search";
+          c.youtubeIdiomaPreferido = 1;
+        }
+      }
       if (heroTrailerFalhas & (1u << TRF_YOUTUBE)) { c.youtube = NULL; c.youtubeIdiomaPreferido = 0; }
       c.youtubeRespondeu = 1;
     } else {
@@ -6352,6 +6354,16 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
       // (.wgt) trailer_abrir forca mudo de qualquer jeito.
       heroTrailerNoCartao = destCartao;
       trailer_no_cartao(destCartao);
+      { char aud[3] = ""; int ano = 0;
+        for (const char *p = ci->meta; p && p[0] && p[1] && p[2] && p[3]; p++) {
+          if ((p[0] == '1' || p[0] == '2') && p[1] >= '0' && p[1] <= '9' &&
+              p[2] >= '0' && p[2] <= '9' && p[3] >= '0' && p[3] <= '9') {
+            int y = (p[0] - '0') * 1000 + (p[1] - '0') * 100 + (p[2] - '0') * 10 + (p[3] - '0');
+            if (y >= 1920 && y <= 2099) { ano = y; break; }
+          }
+        }
+        extras_trailer_audio_iso(aud);
+        trailer_definir_contexto(ci->titulo, ano, aud[0] ? aud : "it", ci->tipo); }
       trailer_abrir(u, destCartao ? cartaoVideoRect(cartaoTrailerRect) : heroArteRect,
                     ajustes_trailer_som(), 0);
       trailer_marcar_dono(TRAILER_DONO_HOME, ci->imdb);

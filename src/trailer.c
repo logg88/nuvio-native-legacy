@@ -412,10 +412,37 @@ static GfxRect naTela(GfxRect r) {
 
 static int bloqueadoMusica;
 void trailer_bloquear_musica(int sim) { bloqueadoMusica = sim; }
+static char ctxTitulo[160], ctxLang[8], ctxTipo[16];
+static int ctxAno;
+void trailer_definir_contexto(const char *titulo, int ano, const char *lang, const char *tipo) {
+  snprintf(ctxTitulo, sizeof ctxTitulo, "%s", titulo ? titulo : "");
+  ctxAno = ano > 1900 && ano < 2100 ? ano : 0;
+  snprintf(ctxLang, sizeof ctxLang, "%s", (lang && lang[0]) ? lang : "it");
+  snprintf(ctxTipo, sizeof ctxTipo, "%s", tipo ? tipo : "");
+}
+static void trailerUrlEnc(const char *s, char *dst, size_t cap) {
+  static const char HEX[] = "0123456789ABCDEF";
+  size_t o = 0;
+  if (!dst || !cap) return;
+  for (; s && *s && o + 4 < cap; s++) {
+    unsigned char c = (unsigned char)*s;
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+      dst[o++] = (char)c;
+    } else if (c == ' ') {
+      dst[o++] = '+';
+    } else {
+      dst[o++] = '%';
+      dst[o++] = HEX[c >> 4];
+      dst[o++] = HEX[c & 15];
+    }
+  }
+  dst[o] = 0;
+}
 void trailer_abrir(const char *fonte, GfxRect r, int som, int modoCheia) {
   int nova;
 #ifndef __EMSCRIPTEN__
-  char urlProxy[512];
+  char urlProxy[1024];
 #endif
   if (bloqueadoMusica) return;
   if (!trailer_suportado() || !fonte || !fonte[0]) return;
@@ -423,7 +450,18 @@ void trailer_abrir(const char *fonte, GfxRect r, int som, int modoCheia) {
   if (!strstr(fonte, "://")) {
     const char *proxy = ajustes_trailer_yt_proxy();
     if (!proxy[0]) return;
-    snprintf(urlProxy, sizeof urlProxy, "%s/yt/%s.mp4", proxy, fonte);
+    if (ctxTitulo[0]) {
+      char encTit[480], encTipo[48];
+      trailerUrlEnc(ctxTitulo, encTit, sizeof encTit);
+      trailerUrlEnc(ctxTipo, encTipo, sizeof encTipo);
+      snprintf(urlProxy, sizeof urlProxy, "%s/yt/%s.mp4?title=%s&lang=%s%s%s%s%s",
+               proxy, fonte, encTit, ctxLang[0] ? ctxLang : "it",
+               ctxAno > 0 ? "&year=" : "",
+               ctxAno > 0 ? ({ static char yb[8]; snprintf(yb, sizeof yb, "%d", ctxAno); yb; }) : "",
+               encTipo[0] ? "&type=" : "", encTipo[0] ? encTipo : "");
+    } else {
+      snprintf(urlProxy, sizeof urlProxy, "%s/yt/%s.mp4", proxy, fonte);
+    }
     fonte = urlProxy;
   }
 #endif
