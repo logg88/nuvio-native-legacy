@@ -35,26 +35,26 @@ valor() {
   sed -n "s/^$1=//p" "$PROP" | head -1 | tr -d '\r'
 }
 
-URL=$(valor NUVIO_SUPABASE_URL)
-KEY=$(valor NUVIO_SUPABASE_ANON_KEY)
-TVB=$(valor TV_LOGIN_WEB_BASE_URL)
-TRK=$(valor TRAKT_CLIENT_ID)
-TRS=$(valor TRAKT_CLIENT_SECRET)
-SMK=$(valor SIMKL_CLIENT_ID)
-SMA=$(valor SIMKL_APP_NAME)
-TMD=$(valor TMDB_API_KEY)
+URL="${NV_SUPABASE_URL:-$(valor NUVIO_SUPABASE_URL)}"
+KEY="${NV_SUPABASE_ANON_KEY:-$(valor NUVIO_SUPABASE_ANON_KEY)}"
+TVB="${NV_TV_LOGIN_BASE:-$(valor TV_LOGIN_WEB_BASE_URL)}"
+TRK="${NV_TRAKT_CLIENT_ID:-$(valor TRAKT_CLIENT_ID)}"
+TRS="${NV_TRAKT_CLIENT_SECRET:-$(valor TRAKT_CLIENT_SECRET)}"
+SMK="${NV_SIMKL_CLIENT_ID:-$(valor SIMKL_CLIENT_ID)}"
+SMA="${NV_SIMKL_APP:-$(valor SIMKL_APP_NAME)}"
+TMD="${NV_TMDB_API_KEY:-$(valor TMDB_API_KEY)}"
 # Seekr exige a chave de cada pessoa nos Ajustes; nunca embutir a do pacote.
-SKR=""
+SKR="${NV_SEEKR_API_KEY:-}"
 # Servico de recomendacoes entre amigos (servidor/recomendacoes). VAZIO E UM
 # ESTADO VALIDO E E O PADRAO: sem ele o app nao mostra a aba Social, nao mostra
 # o item "Recomendar a um amigo" e nao abre conexao nenhuma. O dono publica
 # builds com isto desligado, entao "esqueci de configurar" tem de ser invisivel
 # e nao um botao que da erro.
-REC=$(valor NUVIO_REC_URL)
+REC="${NV_REC_URL:-$(valor NUVIO_REC_URL)}"
 # Discord Rich Presence (discord.c, #222). Vazio = a linha nos Ajustes diz
 # "indisponivel" e nada fala com o Discord. E so o client id: o app do Discord
 # e Public Client, sem segredo no binario.
-DSC=$(valor DISCORD_CLIENT_ID)
+DSC="${NV_DISCORD_CLIENT_ID:-$(valor DISCORD_CLIENT_ID)}"
 # A versao do app sai do appinfo.json — FONTE UNICA. Ela ja vivia em tres
 # lugares (appinfo.json, tizen-config.xml e um #define em ajustes.c) e o
 # terceiro ficou parado em 1.0.44 por nove releases: a tela de Ajustes mentia
