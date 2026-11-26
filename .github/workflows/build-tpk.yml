@@ -41,6 +41,15 @@ jobs:
       DOTNET_ROOT: ${{ github.workspace }}/.dotnet
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       NUVIO_TPK_CACHE: ${{ github.workspace }}/.cache/nuvio-tpk
+      NV_SUPABASE_URL: ${{ secrets.NV_SUPABASE_URL }}
+      NV_SUPABASE_ANON_KEY: ${{ secrets.NV_SUPABASE_ANON_KEY }}
+      NV_TV_LOGIN_BASE: ${{ secrets.NV_TV_LOGIN_BASE }}
+      NV_TMDB_API_KEY: ${{ secrets.NV_TMDB_API_KEY }}
+      NV_TRAKT_CLIENT_ID: ${{ secrets.NV_TRAKT_CLIENT_ID }}
+      NV_TRAKT_CLIENT_SECRET: ${{ secrets.NV_TRAKT_CLIENT_SECRET }}
+      NV_SIMKL_CLIENT_ID: ${{ secrets.NV_SIMKL_CLIENT_ID }}
+      NV_SIMKL_APP: ${{ secrets.NV_SIMKL_APP }}
+      NV_REC_URL: ${{ secrets.NV_REC_URL }}
 
     steps:
       - uses: actions/checkout@v4
