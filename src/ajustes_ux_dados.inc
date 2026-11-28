@@ -293,6 +293,7 @@ static const char *uxSinonimos(int op) {
     case AJ_TRAILER_FONTE: return "trailer trailers fonte origem provedor apple imdb youtube";
     case AJ_TRAILER_AUDIO: return "trailer trailers audio idioma dublado dublagem original";
     case AJ_TRAILER_YT_PROXY: return "trailer trailers youtube proxy servidor url ip dublado";
+    case AJ_DOMOTICA_URL: return "domotica home assistant proxy servidor casa automacao luz temperatura caldaia url ip";
     case AJ_TRAILER_QUAL: return "trailer trailers qualidade resolucao definicao";
     case AJ_TRAILER_ASPECTO: return "trailer trailers formato proporcao zoom tarja";
     case AJ_VIDRO: return "lento lenta lentidao travando trava desempenho vidro blur transparencia";

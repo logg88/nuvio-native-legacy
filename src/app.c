@@ -29,6 +29,7 @@
 #include "entrada_texto.h"
 #include "addonsui.h"
 #include "pluginsui.h"
+#include "domotica.h"
 #include "login.h"
 #include "sessao.h"
 #include "perfis.h"
@@ -871,7 +872,8 @@ static int sair = 0;
 const char *app_tela_nome(void) {
   static const char *const NOMES[] = {
     "login", "escolha-perfil", "home", "explorar", "guia", "busca", "biblioteca", "perfil",
-    "ajustes", "diagnostico", "player", "social", "addons", "agenda", "livetv-diag", "plugins"
+    "ajustes", "diagnostico", "player", "social", "addons", "agenda", "livetv-diag", "plugins",
+    "domotica"
   };
   if (stream_folha_aberta()) return "fontes";
   if (episodios_aberto()) return "episodios";
@@ -913,6 +915,7 @@ SIDEBAR_TOQUE_TELA(sidebarToqueAddons, TELA_ADDONS)
 SIDEBAR_TOQUE_TELA(sidebarToqueAgenda, TELA_AGENDA)
 SIDEBAR_TOQUE_TELA(sidebarToqueLiveTVDiag, TELA_LIVETV_DIAG)
 SIDEBAR_TOQUE_TELA(sidebarToquePlugins, TELA_PLUGINS)
+SIDEBAR_TOQUE_TELA(sidebarToqueDomotica, TELA_DOMOTICA)
 #undef SIDEBAR_TOQUE_TELA
 static void sidebarToqueDetalhe(void) {
   if (!sidebarToquePode() || !detail_aberto()) return;
@@ -943,6 +946,7 @@ static void sidebarToqueRegistrar(int contexto) {
       case TELA_AGENDA: fn = sidebarToqueAgenda; break;
       case TELA_LIVETV_DIAG: fn = sidebarToqueLiveTVDiag; break;
       case TELA_PLUGINS: fn = sidebarToquePlugins; break;
+      case TELA_DOMOTICA: fn = sidebarToqueDomotica; break;
       default: break;
     }
   }
@@ -1044,6 +1048,7 @@ static void trocarTela(Tela nova) {
       nTr++; ultTr = agTr;
       printf("[transicao] tela %d -> %d t=%u\n", (int)tela, (int)nova, (unsigned)agTr);
     } }
+  if (tela == TELA_DOMOTICA && nova != TELA_DOMOTICA) domotica_encerrar();
   tela = nova;
   // Cada tela zera o proprio estado ao ser aberta: voltar para a busca com o
   // texto de duas navegacoes atras seria lixo, nao memoria util.
@@ -1057,6 +1062,7 @@ static void trocarTela(Tela nova) {
     case TELA_AJUSTES:    ajustes_iniciar();    break;
     case TELA_DIAGNOSTICO: diagnostico_iniciar(); break;
     case TELA_LIVETV_DIAG: livetvdiag_iniciar(); break;
+    case TELA_DOMOTICA:   domotica_iniciar();   break;
     default: break;
   }
 }
@@ -4039,7 +4045,7 @@ static int azulPodeAbrirSalvos(const SDL_Event *e) {
   switch (tela) {
     case TELA_HOME: case TELA_EXPLORAR: case TELA_BUSCA: case TELA_BIBLIOTECA:
     case TELA_PERFIL: case TELA_SOCIAL: case TELA_ADDONS: case TELA_PLUGINS:
-    case TELA_AGENDA: return 1;
+    case TELA_AGENDA: case TELA_DOMOTICA: return 1;
     default: return 0;
   }
 }
@@ -4223,6 +4229,7 @@ static int relogioPedidoPagina(void) {
     case TELA_SOCIAL: return amigoperfil_pediu_relogio();
     case TELA_ADDONS: return addonsui_pediu_relogio();
     case TELA_PLUGINS: return pluginsui_pediu_relogio();
+    case TELA_DOMOTICA: return domotica_pediu_relogio();
     case TELA_AJUSTES: return ajustes_pediu_relogio();
     case TELA_HOME: return home_pediu_relogio();
     default: return 0;
@@ -4680,6 +4687,7 @@ void app_evento(const SDL_Event *e) {
     case TELA_AJUSTES:    ajustes_evento(e);    break;
     case TELA_DIAGNOSTICO: diagnostico_evento(e); break;
     case TELA_LIVETV_DIAG: livetvdiag_evento(e); break;
+    case TELA_DOMOTICA:    domotica_evento(e);   break;
     default:              home_evento(e);       break;
   }
 
@@ -5608,7 +5616,8 @@ void app_atualizar(float dt, Uint32 agora) {
               || (tela == TELA_PERFIL      && perfil_quer_sair())
               || (tela == TELA_SOCIAL      && amigoperfil_quer_sair())
               || (tela == TELA_AJUSTES    && ajustes_quer_sair())
-              || (tela == TELA_DIAGNOSTICO && diagnostico_quer_sair());
+              || (tela == TELA_DIAGNOSTICO && diagnostico_quer_sair())
+              || (tela == TELA_DOMOTICA   && domotica_quer_sair());
     if (fechar) {
       // ESQUERDA na borda abre a barra SOBRE a tela atual. Voltar continua
       // sendo a saída normal para a Home; assim o foco da tela não é perdido
@@ -5674,6 +5683,7 @@ void app_atualizar(float dt, Uint32 agora) {
       // perfil completo" e apertar OK, dois passos para chegar onde o rotulo ja
       // prometia. trocarTela(TELA_PERFIL) ja chama perfil_abrir + pedirPerfil.
       case MENU_PERFIL:     trocarTela(TELA_PERFIL);     break;
+      case MENU_DOMOTICA:   trocarTela(TELA_DOMOTICA);   break;
       case MENU_AJUSTES:    trocarTela(TELA_AJUSTES);    break;
       default:              trocarTela(TELA_HOME);       break;
     }
@@ -6878,6 +6888,7 @@ void app_atualizar(float dt, Uint32 agora) {
     case TELA_AJUSTES:    ajustes_atualizar(dt, agora);    break;
     case TELA_DIAGNOSTICO: diagnostico_atualizar(dt, agora); break;
     case TELA_LIVETV_DIAG: livetvdiag_atualizar(dt, agora); break;
+    case TELA_DOMOTICA:    domotica_atualizar(dt, agora);   break;
     default:              home_painel_aberto(spainel_aberto());
                           home_atualizar(dt, agora);       break;
   }
@@ -6989,6 +7000,7 @@ static void desenharAtrasDoPainel(void *ctx) {
       case TELA_AJUSTES:    ajustes_desenhar(agora);    break;
       case TELA_DIAGNOSTICO: diagnostico_desenhar(agora); break;
       case TELA_LIVETV_DIAG: livetvdiag_desenhar(agora); break;
+      case TELA_DOMOTICA:    domotica_desenhar(agora);   break;
       default:              home_desenhar(agora);       break;
     }
   }
@@ -7046,7 +7058,8 @@ static void desenharAtrasDoPainel(void *ctx) {
                         : ajustes_menu_topo() ? -1.0f   // #461: a barra no topo fechada so mora na home
                         : (tela == TELA_EXPLORAR || tela == TELA_BUSCA ||
                            tela == TELA_BIBLIOTECA || tela == TELA_AGENDA ||
-                           tela == TELA_PERFIL || tela == TELA_AJUSTES) ? 1.0f : -1.0f);
+                           tela == TELA_PERFIL || tela == TELA_DOMOTICA ||
+                           tela == TELA_AJUSTES) ? 1.0f : -1.0f);
     CAMADA_SE(menu_aberto());
     menu_desenhar(agora);
   }
@@ -7206,7 +7219,8 @@ static int relogioCabe(void) {
   if (tela == TELA_HOME) { if (!homePronta) return 0; }
   else if (tela != TELA_EXPLORAR && tela != TELA_BUSCA &&
            tela != TELA_BIBLIOTECA && tela != TELA_PERFIL && tela != TELA_SOCIAL &&
-           tela != TELA_ADDONS && tela != TELA_PLUGINS && tela != TELA_AGENDA) return 0;
+           tela != TELA_ADDONS && tela != TELA_PLUGINS && tela != TELA_AGENDA &&
+           tela != TELA_DOMOTICA) return 0;
   // O MENU ABERTO NAO ESCONDE MAIS O RELOGIO (Glass UI, mockup "ilha" tela 1):
   // a ilha do menu nasce logo abaixo da do relogio, na mesma margem
   // (ilha_posicionar), e as duas formam a coluna da esquerda.
@@ -7545,6 +7559,7 @@ int app_central_pode(void) {
 }
 
 void app_encerrar(void) {
+  domotica_encerrar();
   avisos_encerrar();   // saida limpa: apaga a marca de sessao viva
   preparoInvalidar();
   proximopreparo_encerrar();

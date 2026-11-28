@@ -31,6 +31,7 @@ typedef enum {
   // ela guardou, e quando o que ela guardou sai), e o Perfil e sobre ela.
   MENU_AGENDA,
   MENU_PERFIL,
+  MENU_DOMOTICA,
   MENU_AJUSTES,
   MENU_N
 } MenuDestino;

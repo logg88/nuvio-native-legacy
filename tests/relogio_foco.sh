@@ -44,7 +44,7 @@ start = app.index('// Foco por controle na ilha:')
 end = app.index('void app_evento(', start)
 block = app[start:end]
 getters = []
-modules = ['home','explorar','busca','biblioteca','agendaui','perfil','amigoperfil','addonsui','pluginsui','ajustes','vertudo','detail']
+modules = ['home','explorar','busca','biblioteca','agendaui','perfil','amigoperfil','addonsui','pluginsui','ajustes','vertudo','detail','domotica']
 for i, module in enumerate(modules):
     f = funcao('src/' + module + '.c', 'int ' + module + '_pediu_relogio(')
     state = re.search(r'int \w+ = (\w+);', f)[1]

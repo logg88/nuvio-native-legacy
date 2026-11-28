@@ -726,6 +726,7 @@ typedef enum {
   AJ_HERO_TAMANHO,
   AJ_HERO_PASTA_DETALHES, // Device-local folder hero details, append-only; on by default.
   AJ_TRAILER_YT_PROXY,    // Local YouTube trailer proxy base URL for native TPK; append-only.
+  AJ_DOMOTICA_URL,        // Local Domotica proxy base URL (jack-assistant); append-only.
   AJ_N
 } OpcaoId;
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -1865,6 +1866,7 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Tamanho do destaque", V_HERO_TAMANHO, 3),       // local: heroSizeLocal
   ESC("Mostrar detalhes da pasta no destaque", V_LIGA, 2),
   ACAO("Proxy YouTube (trailers)"),
+  ACAO("Proxy Domotica"),
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2199,6 +2201,7 @@ static const char *CHAVE[] = {
   "heroSizeLocal",
   "heroFolderDetailsLocal",
   "-trailerYtProxy",
+  "-domoticaUrl",
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -3740,7 +3743,11 @@ const char *ajustes_trailer_audio(void) {
 #define NV_YT_PROXY_URL ""
 #endif
 static char ytProxyUrl[256] = NV_YT_PROXY_URL;
-static void ytProxyNormalizar(const char *s, char *dst, size_t cap) {
+#ifndef NV_DOMOTICA_URL
+#define NV_DOMOTICA_URL ""
+#endif
+static char domoticaUrl[256] = NV_DOMOTICA_URL;
+static void urlProxyNormalizar(const char *s, char *dst, size_t cap) {
   size_t i = 0, k;
   if (!dst || !cap) return;
   dst[0] = 0;
@@ -3761,20 +3768,35 @@ static void ytProxySincronizar(void) {
 static void ytProxyCarregar(void) {
   char *t = dados_ler("trailer-yt-proxy.txt");
   if (t) {
-    ytProxyNormalizar(t, ytProxyUrl, sizeof ytProxyUrl);
+    urlProxyNormalizar(t, ytProxyUrl, sizeof ytProxyUrl);
     free(t);
   } else {
-    ytProxyNormalizar(NV_YT_PROXY_URL, ytProxyUrl, sizeof ytProxyUrl);
+    urlProxyNormalizar(NV_YT_PROXY_URL, ytProxyUrl, sizeof ytProxyUrl);
   }
   ytProxySincronizar();
 }
 static void ytProxyDefinir(const char *s) {
-  ytProxyNormalizar(s, ytProxyUrl, sizeof ytProxyUrl);
+  urlProxyNormalizar(s, ytProxyUrl, sizeof ytProxyUrl);
   if (ytProxyUrl[0]) dados_gravar("trailer-yt-proxy.txt", ytProxyUrl);
   else dados_apagar("trailer-yt-proxy.txt");
   ytProxySincronizar();
 }
 const char *ajustes_trailer_yt_proxy(void) { return ytProxyUrl; }
+static void domoticaCarregar(void) {
+  char *t = dados_ler("domotica-proxy.txt");
+  if (t) {
+    urlProxyNormalizar(t, domoticaUrl, sizeof domoticaUrl);
+    free(t);
+  } else {
+    urlProxyNormalizar(NV_DOMOTICA_URL, domoticaUrl, sizeof domoticaUrl);
+  }
+}
+static void domoticaDefinir(const char *s) {
+  urlProxyNormalizar(s, domoticaUrl, sizeof domoticaUrl);
+  if (domoticaUrl[0]) dados_gravar("domotica-proxy.txt", domoticaUrl);
+  else dados_apagar("domotica-proxy.txt");
+}
+const char *ajustes_domotica_url(void) { return domoticaUrl; }
 int   ajustes_trailer_fonte(void)     { int v = valor[AJ_TRAILER_FONTE]; return (v >= 0 && v < nValores(AJ_TRAILER_FONTE)) ? v : 0; }
 int  ajustes_envio_auto(void)         { return lig(AJ_ENVIO_AUTO); }
 int  ajustes_menu_explorar(void)      { return lig(AJ_MENU_EXPLORAR); }
@@ -4827,6 +4849,7 @@ void ajustes_dir(const char *dir) {
   ppCarregar();
   pstCarregar();
   ytProxyCarregar();
+  domoticaCarregar();
   fontefalha_dir(dirAjustes);
   ajustes_provedores_abrir_sessao();
   // ANTES DO LACO, e nao so no fim (#129): limita() confere as duas linhas de
@@ -6123,6 +6146,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_COLECAO_EXIBICAO: /* por perfil neste aparelho, sem par na conta */
     case AJ_TRAILER_AUDIO:  /* o web nao tem */
     case AJ_TRAILER_YT_PROXY: /* proxy local do .tpk */
+    case AJ_DOMOTICA_URL:     /* proxy local da Domotica (jack-assistant) */
     case AJ_TAMANHO_UI:     /* o tamanho e desta tela, e o web nao tem */
     case AJ_TAMANHO_AJUSTES:
     case AJ_ESCALA_TEXTO:   /* text/component scale is this screen's, the web has none */
@@ -7266,6 +7290,7 @@ static const char *textoLeitura(int op) {
   if (op == AJ_P2P_URL) return p2pEndereco[0] ? p2pEndereco : i18n("Não configurado");
   if (op == AJ_CURADORIA_URL) return curadoria_url()[0] ? curadoria_url() : i18n("Não configurado");
   if (op == AJ_TRAILER_YT_PROXY) return ytProxyUrl[0] ? ytProxyUrl : i18n("Não configurado");
+  if (op == AJ_DOMOTICA_URL) return domoticaUrl[0] ? domoticaUrl : i18n("Não configurado");
   if (op == AJ_P2P_TESTAR) return p2pTesteTexto();
   if (op >= AJ_POSTER_INST && op <= AJ_POSTER_TESTAR) return pstTexto(op);
   if (debIdx(op) >= 0) return debValor(op);
@@ -7952,6 +7977,7 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_TRAILER_QUAL: return "Definição do vídeo do trailer. Máxima usa a maior que existir para o título; as outras são um teto, para conexões mais lentas.";
     case AJ_TRAILER_AUDIO: return "Idioma do áudio do trailer. Automático segue o idioma da interface; Original usa o idioma do título; ou escolha um idioma. Sem trailer nele, cai no inglês.";
     case AJ_TRAILER_YT_PROXY: return "Endereço do servidor local que converte trailers do YouTube em MP4 (ex.: http://192.168.1.5:8080). Quando configurado, libera trailers do YouTube no idioma escolhido. Vazio desliga.";
+    case AJ_DOMOTICA_URL: return "Endereço do servidor jack-assistant na rede local (ex.: http://192.168.1.50:5000). Quando configurado, habilita a seção Domotica no menu lateral. Vazio desliga.";
     case AJ_TRAILER_ASPECTO: return "Quanto o trailer é ampliado para encher a tela. Zoom cinema tira a tarja preta de um trailer de cinema; Original mostra o quadro inteiro, com tarja.";
     case AJ_TRAILER_FONTE:
       // O que cada TV toca (trailerfonte.c, existe): a ajuda nomeia a fonte que
@@ -10028,6 +10054,12 @@ static void eventoTela(const SDL_Event *e) {
                         255, CUR_ALFA_URL, ytProxyUrl[0] ? ytProxyUrl : NULL);
       return;
     }
+    if (focoOp == AJ_DOMOTICA_URL) {
+      stCampo = focoOp;
+      teclado_abrir_com("Proxy Domotica", "Ex.: http://192.168.1.50:5000. Vazio desliga.",
+                        255, CUR_ALFA_URL, domoticaUrl[0] ? domoticaUrl : NULL);
+      return;
+    }
     if (focoOp >= AJ_JF_SERVIDOR && focoOp <= AJ_JF_SAIR) { jfAtivar(focoOp); return; }
     if (focoOp >= AJ_EM_SERVIDOR && focoOp <= AJ_EM_SAIR) { emAtivar(focoOp); return; }
     if (focoOp >= AJ_PX_ENTRAR && focoOp <= AJ_PX_SAIR) { pxAtivar(focoOp); return; }
@@ -10154,6 +10186,10 @@ void ajustes_atualizar(float dt, Uint32 agora) {
       }
       else if (stCampo == AJ_TRAILER_YT_PROXY) {
         ytProxyDefinir(teclado_texto());
+        uxNotificar("Ajuste salvo nesta TV.");
+      }
+      else if (stCampo == AJ_DOMOTICA_URL) {
+        domoticaDefinir(teclado_texto());
         uxNotificar("Ajuste salvo nesta TV.");
       }
       else if (stCampo == AJ_FILTRO_GRUPOS) ffGruposDefinir(teclado_texto());
@@ -10899,6 +10935,7 @@ static AjPreview familiaPreviaOpcao(int op) {
     case AJ_DEBRID_AD: case AJ_DEBRID_AD_TESTAR: case AJ_DEBRID_RD:
     case AJ_DEBRID_TB: case AJ_DEBRID_PM:
     case AJ_DEBRID_RD_TESTAR: case AJ_DEBRID_TB_TESTAR: case AJ_DEBRID_PM_TESTAR:
+    case AJ_DOMOTICA_URL:
       return AJPV_ACAO;
     default:
       return (AjPreview)-1;

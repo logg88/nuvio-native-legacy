@@ -354,3 +354,4 @@
   0, /* hero logo and information size: Normal */
   0, /* folder hero details: On (V_LIGA 0) */
   0, /* trailer YouTube proxy (string stored in trailer-yt-proxy.txt) */
+  0, /* Domotica proxy (string stored in domotica-proxy.txt) */

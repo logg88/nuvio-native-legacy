@@ -45,7 +45,7 @@ typedef struct { float x,y,w,h; } GfxRect;
 #define DECLARE_GET(name) static int state_##name; static int name(void) { return state_##name; }
 GETTERS(DECLARE_GET)
 static Tela tela;
-static int homePronta, mobile, detailIdx, pedidos[12];
+static int homePronta, mobile, detailIdx, pedidos[13];
 static NvPerfilSessao sessao;
 static CatItem item;
 static NvPerfilSessao nv_perfil_sessao_ler(void) { return sessao; }
@@ -209,8 +209,8 @@ int main(void) {
   limpar(); state_detail_aberto=1; state_detail_relogio_oculto=1;
   CHECK(!relogioFocoPedir(1),"cartao de titulo recolhido sem relogio nao captura");
 
-  const Tela permitidas[]={TELA_HOME,TELA_EXPLORAR,TELA_BUSCA,TELA_BIBLIOTECA,TELA_AGENDA,TELA_PERFIL,TELA_SOCIAL,TELA_ADDONS,TELA_PLUGINS,TELA_AJUSTES};
-  const int pedidoIndice[]={0,1,2,3,4,5,6,7,8,9};
+  const Tela permitidas[]={TELA_HOME,TELA_EXPLORAR,TELA_BUSCA,TELA_BIBLIOTECA,TELA_AGENDA,TELA_PERFIL,TELA_SOCIAL,TELA_ADDONS,TELA_PLUGINS,TELA_AJUSTES,TELA_DOMOTICA};
+  const int pedidoIndice[]={0,1,2,3,4,5,6,7,8,9,12};
   for (unsigned i=0;i<sizeof permitidas/sizeof permitidas[0];i++) {
     limpar(); tela=permitidas[i]; pedidos[pedidoIndice[i]]=1;
     CHECK(relogioFocoPedir(relogioPedidoPagina()) && !relogioPedidoPagina(),"pagina visivel consome seu pedido uma unica vez");

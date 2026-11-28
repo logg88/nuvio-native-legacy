@@ -29,6 +29,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_OCULTAR_FILMES_VISTOS: return "aj_rows-3";
     case AJ_BIB_HOME: return "aj_rows-3";
     case AJ_CURADORIA_URL: return "aj_rows-3";
+    case AJ_DOMOTICA_URL: return "aj_house";
     case AJ_CW_LIGADO: return "aj_rotate-ccw-clock";
     case AJ_CW_OK: return "aj_rotate-ccw-clock";
     case AJ_CW_ESTILO: return "aj_rotate-ccw-clock";
