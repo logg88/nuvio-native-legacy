@@ -90,7 +90,8 @@ cp tizen-tpk/silencio.mp4 "$H/res/"
 cp deploy/app/tizen/icon.png "$H/shared/res/NuvioTpk.png"
 # Samsung.NET.Sdk preserves lib/ for single-architecture packages; Program.cs
 # explicitly dlopens lib/libnuvio.so. No lib64/ or manifest arch override needed.
-sed "s/ version=\"[^\"]*\">/ version=\"$VER\">/" tizen-tpk/NuvioTpk/tizen-manifest.xml > "$H/tizen-manifest.xml"
+VER_PKG="${VER%%_*}"
+sed "s/ version=\"[^\"]*\">/ version=\"$VER_PKG\">/" tizen-tpk/NuvioTpk/tizen-manifest.xml > "$H/tizen-manifest.xml"
 dotnet build "$H/NuvioTpk.csproj" -c Release -nologo -v q
 TPK=$(find "$H/bin/Release" -name '*.tpk' | head -1)
 [ -n "$TPK" ] || { echo "NuvioTpk: dotnet did not generate a .tpk" >&2; exit 1; }

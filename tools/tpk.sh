@@ -293,9 +293,11 @@ for p in $PACOTES; do
   [ "$p" = NuvioTpk40 ] || cp tizen-tpk/silencio.mp4 "$H/res/"
   cp deploy/app/tizen/icon.png "$H/shared/res/$p.png"
   # Manifesto gerado fora da arvore versionada, tambem em falhas/interrupcoes.
+  # Tizen exige version numerica (MAJOR.MINOR.PATCH) no manifesto.
   mkdir -p "$SAIDA/manifests/$p"
   MAN="$RAIZ/$SAIDA/manifests/$p/tizen-manifest.xml"
-  sed "s/ version=\"[^\"]*\">/ version=\"$VER\">/" "$H/tizen-manifest.xml" > "$MAN"
+  VER_PKG="${VER%%_*}"
+  sed "s/ version=\"[^\"]*\">/ version=\"$VER_PKG\">/" "$H/tizen-manifest.xml" > "$MAN"
   FLAG_TEXTO=""
   if [ "${NUVIO_TPK_TEXTO:-}" = 1 ] && [ "$p" != NuvioTpk40 ]; then
     sed -i.bak "s|<privilege>http://tizen.org/privilege/internet</privilege>|&<privilege>http://tizen.org/privilege/recorder</privilege>|" "$MAN"

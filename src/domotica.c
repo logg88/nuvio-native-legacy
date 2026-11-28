@@ -26,7 +26,13 @@
 #define DOM_TILE_H          128.0f
 #define DOM_GAP             14.0f
 
-enum { DOM_KIND_INFO = 0, DOM_KIND_BTN = 1 };
+enum {
+  DOM_KIND_INFO = 0,
+  DOM_KIND_BTN = 1,
+  DOM_KIND_TEXT = 2,
+  DOM_KIND_HLINE = 3,
+  DOM_KIND_VLINE = 4
+};
 
 typedef struct {
   int  kind;
@@ -118,6 +124,27 @@ static int clampInt(int v, int lo, int hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+static void applyGridPos(DomTile *t, const char **fs, const size_t *fl, int idx, int nf,
+                         int cols, int *autoCol, int *autoRow, int *hasInfoSection, int isInfo) {
+  if (nf >= idx + 4) {
+    char b[16];
+    trimCopy(b, sizeof b, fs[idx],     fl[idx]);     t->col = atoi(b);
+    trimCopy(b, sizeof b, fs[idx + 1], fl[idx + 1]); t->row = atoi(b);
+    trimCopy(b, sizeof b, fs[idx + 2], fl[idx + 2]); t->colSpan = clampInt(atoi(b), 1, cols);
+    trimCopy(b, sizeof b, fs[idx + 3], fl[idx + 3]); t->rowSpan = clampInt(atoi(b), 1, 2);
+    if (t->col + t->colSpan > cols) t->col = clampInt(cols - t->colSpan, 0, cols - 1);
+    if (t->row < 0) t->row = 0;
+  } else {
+    if (!isInfo && *hasInfoSection && *autoCol > 0) { (*autoRow)++; *autoCol = 0; *hasInfoSection = 0; }
+    if (*autoCol >= cols) { *autoCol = 0; (*autoRow)++; }
+    t->col = (*autoCol)++;
+    t->row = *autoRow;
+    t->colSpan = 1;
+    t->rowSpan = 1;
+    if (isInfo) *hasInfoSection = 1;
+  }
+}
+
 static int parseBody(const char *body, size_t len,
                      int *outCols, DomTile *tiles, int *nTiles) {
   int nt = 0;
@@ -153,22 +180,7 @@ static int parseBody(const char *body, size_t len,
         } else {
           t->active = 1;
         }
-        if (nf >= 9) {
-          char b[16];
-          trimCopy(b, sizeof b, fs[5], fl[5]); t->col = atoi(b);
-          trimCopy(b, sizeof b, fs[6], fl[6]); t->row = atoi(b);
-          trimCopy(b, sizeof b, fs[7], fl[7]); t->colSpan = clampInt(atoi(b), 1, cols);
-          trimCopy(b, sizeof b, fs[8], fl[8]); t->rowSpan = clampInt(atoi(b), 1, 2);
-          if (t->col + t->colSpan > cols) t->col = clampInt(cols - t->colSpan, 0, cols - 1);
-          if (t->row < 0) t->row = 0;
-        } else {
-          if (autoCol >= cols) { autoCol = 0; autoRow++; }
-          t->col = autoCol++;
-          t->row = autoRow;
-          t->colSpan = 1;
-          t->rowSpan = 1;
-          hasInfoSection = 1;
-        }
+        applyGridPos(t, fs, fl, 5, nf, cols, &autoCol, &autoRow, &hasInfoSection, 1);
         if (t->label[0] || t->value[0]) nt++;
       } else if (nf >= 4 && fl[0] == 3 && memcmp(fs[0], "BTN", 3) == 0 && nt < DOM_TILE_MAX) {
         DomTile *t = &tiles[nt];
@@ -188,23 +200,24 @@ static int parseBody(const char *body, size_t len,
         } else {
           t->active = eqNoCase(t->value, "ON") || eqNoCase(t->value, "ATTIVA") || eqNoCase(t->value, "ACTIVE");
         }
-        if (nf >= 10) {
-          char b[16];
-          trimCopy(b, sizeof b, fs[6], fl[6]); t->col = atoi(b);
-          trimCopy(b, sizeof b, fs[7], fl[7]); t->row = atoi(b);
-          trimCopy(b, sizeof b, fs[8], fl[8]); t->colSpan = clampInt(atoi(b), 1, cols);
-          trimCopy(b, sizeof b, fs[9], fl[9]); t->rowSpan = clampInt(atoi(b), 1, 2);
-          if (t->col + t->colSpan > cols) t->col = clampInt(cols - t->colSpan, 0, cols - 1);
-          if (t->row < 0) t->row = 0;
-        } else {
-          if (hasInfoSection && autoCol > 0) { autoRow++; autoCol = 0; hasInfoSection = 0; }
-          if (autoCol >= cols) { autoCol = 0; autoRow++; }
-          t->col = autoCol++;
-          t->row = autoRow;
-          t->colSpan = 1;
-          t->rowSpan = 1;
-        }
+        applyGridPos(t, fs, fl, 6, nf, cols, &autoCol, &autoRow, &hasInfoSection, 0);
         if (t->label[0]) nt++;
+      } else if (nf >= 2 && fl[0] == 4 && memcmp(fs[0], "TEXT", 4) == 0 && nt < DOM_TILE_MAX) {
+        DomTile *t = &tiles[nt];
+        memset(t, 0, sizeof *t);
+        t->kind = DOM_KIND_TEXT;
+        t->btnId = -1;
+        trimCopy(t->label, sizeof t->label, fs[1], fl[1]);
+        applyGridPos(t, fs, fl, 2, nf, cols, &autoCol, &autoRow, &hasInfoSection, 0);
+        if (t->label[0]) nt++;
+      } else if (nf >= 1 && ((fl[0] == 5 && memcmp(fs[0], "HLINE", 5) == 0) ||
+                             (fl[0] == 5 && memcmp(fs[0], "VLINE", 5) == 0)) && nt < DOM_TILE_MAX) {
+        DomTile *t = &tiles[nt];
+        memset(t, 0, sizeof *t);
+        t->kind = memcmp(fs[0], "HLINE", 5) == 0 ? DOM_KIND_HLINE : DOM_KIND_VLINE;
+        t->btnId = -1;
+        applyGridPos(t, fs, fl, 1, nf, cols, &autoCol, &autoRow, &hasInfoSection, 0);
+        nt++;
       }
     }
     p = nl ? nl + 1 : end;
@@ -549,6 +562,7 @@ static const char *resolveIconAsset(const char *name) {
   if (!name || !name[0]) return "aj_house";
   if (!strcmp(name, "flame")) return "aj_flame";
   if (!strcmp(name, "lightbulb")) return "aj_lightbulb";
+  if (!strcmp(name, "cinema")) return "aj_clapperboard";
   if (!strcmp(name, "thermometer")) return "aj_thermometer";
   if (!strcmp(name, "droplet")) return "aj_droplet";
   if (!strcmp(name, "fan")) return "aj_fan";
@@ -572,6 +586,7 @@ static void resolveIconColor(const char *name, int active, float *r, float *g, f
   }
   if (!strcmp(name, "flame")) { *r = 1.00f; *g = 0.42f; *b = 0.17f; return; }
   if (!strcmp(name, "lightbulb")) { *r = 0.98f; *g = 0.78f; *b = 0.22f; return; }
+  if (!strcmp(name, "cinema")) { *r = 0.75f; *g = 0.52f; *b = 0.99f; return; }
   if (!strcmp(name, "sun")) { *r = 0.98f; *g = 0.82f; *b = 0.24f; return; }
   if (!strcmp(name, "cloud-sun")) { *r = 0.98f; *g = 0.86f; *b = 0.36f; return; }
   if (!strcmp(name, "cloud-rain")) { *r = 0.38f; *g = 0.68f; *b = 0.98f; return; }
@@ -666,6 +681,22 @@ void domotica_desenhar(Uint32 agora) {
     int emFoco = (t->kind == DOM_KIND_BTN && i == gFoco);
 
     if (ry + rh < gGridTop - 16.0f || ry > gGridTop + gGridVisH + 16.0f) continue;
+
+    if (t->kind == DOM_KIND_HLINE) {
+      gfx_cor((GfxRect){ card.x + 4.0f, card.y + card.h * 0.5f - 1.5f, card.w - 8.0f, 3.0f },
+              0.5f, 1.0f, 1.0f, 1.0f, 0.18f);
+      continue;
+    }
+    if (t->kind == DOM_KIND_VLINE) {
+      gfx_cor((GfxRect){ card.x + card.w * 0.5f - 1.5f, card.y + 4.0f, 3.0f, card.h - 8.0f },
+              0.5f, 1.0f, 1.0f, 1.0f, 0.18f);
+      continue;
+    }
+    if (t->kind == DOM_KIND_TEXT) {
+      TxtLinha txt = txt_linha_corta(TXT_HERO_SEC, t->label, 236, 239, 246, 255, card.w - 16.0f);
+      txt_desenhar_alpha(txt, card.x + 8.0f, card.y + (card.h - (float)txt.h) * 0.5f, 1.0f);
+      continue;
+    }
 
     if (t->kind == DOM_KIND_BTN && ry + rh >= gGridTop && ry <= gGridTop + gGridVisH) {
       ponteiro_alvo(card.x, card.y, card.w, card.h, ponteiroTile, NULL, i, 0);

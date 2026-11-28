@@ -98,6 +98,8 @@ if [ "${#MISSING_CORE[@]}" -gt 0 ]; then
   fi
 fi
 
+VER_DISP="${VER}_logg"
+
 # --env-file: escreve as variaveis num arquivo para o `docker run --env-file`.
 # Existe porque a compilacao ARM roda DENTRO de um container: passar os -D na
 # linha de comando exigiria aspas dentro de aspas dentro de `sh -c`, e o erro
@@ -117,11 +119,11 @@ if [ "$1" = "--env-file" ]; then
     printf 'NV_SEEKR_API_KEY=%s\n' "$SKR"
     printf 'NV_REC_URL=%s\n' "$REC"
     printf 'NV_DISCORD_CLIENT_ID=%s\n' "$DSC"
-    printf 'NV_VERSAO=%s\n' "$VER"
+    printf 'NV_VERSAO=%s\n' "$VER_DISP"
   } > "$2"
   chmod 600 "$2"
   exit 0
 fi
 
 printf -- '-DNV_SUPABASE_URL=\\"%s\\" -DNV_SUPABASE_ANON_KEY=\\"%s\\" -DNV_TV_LOGIN_BASE=\\"%s\\" -DNV_TRAKT_CLIENT_ID=\\"%s\\" -DNV_TRAKT_CLIENT_SECRET=\\"%s\\" -DNV_SIMKL_CLIENT_ID=\\"%s\\" -DNV_SIMKL_APP=\\"%s\\" -DNV_TMDB_API_KEY=\\"%s\\" -DNV_SEEKR_API_KEY=\\"%s\\" -DNV_REC_URL=\\"%s\\" -DNV_DISCORD_CLIENT_ID=\\"%s\\" -DNV_VERSAO=\\"%s\\"' \
-  "$URL" "$KEY" "$TVB" "$TRK" "$TRS" "$SMK" "$SMA" "$TMD" "$SKR" "$REC" "$DSC" "$VER"
+  "$URL" "$KEY" "$TVB" "$TRK" "$TRS" "$SMK" "$SMA" "$TMD" "$SKR" "$REC" "$DSC" "$VER_DISP"
