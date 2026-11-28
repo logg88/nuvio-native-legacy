@@ -80,6 +80,11 @@ char *rede_baixar_st(const char *url, int seg, const char *const *cab, int *st) 
   if (strstr(url, "/oauth/pin/")) return strdup("{\"result\":\"OK\",\"access_token\":\"SIMKL-FALSO-P2\"}");
   return strdup("{\"result\":\"OK\",\"user_code\":\"PIN123\",\"verification_url\":\"https://simkl.com/pin\",\"expires_in\":900}");
 }
+char *rede_postar_st(const char *url, int seg, const char *const *cab, const char *corpo, int *st) {
+  (void)url; (void)seg; (void)cab; (void)corpo;
+  *st = 500;
+  return NULL;
+}
 
 static unsigned relogio = 1000;
 static int rodaAte(int (*c)(void), int ms) {

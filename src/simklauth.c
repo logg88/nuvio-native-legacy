@@ -32,9 +32,11 @@
 
 static SmkEstado estado = SMK_PARADO;
 static char userCode[48];
+static char deviceCode[160];
 static char url[200];
 static char erro[200];
 static char token[300];
+static int oauth2;
 static unsigned long long credGeracao = 1;
 static unsigned proximoPoll, comecouMs, limiteMs = SMK_LIMITE_PADRAO_MS, passoMs = SMK_POLL_MS;
 static unsigned ultimoAgora;
@@ -49,8 +51,8 @@ static int fioVivo, fioPronto, tokenNovo;
 // o pediu.
 static int perfil = 1;
 static unsigned geracao, gerFio;
-static int perfilFio;
-static char userCodeFio[48];
+static int perfilFio, oauth2Fio;
+static char userCodeFio[48], deviceCodeFio[160];
 static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
 
 // O perfil pode mudar enquanto o PIN responde; a conta Nuvio nao pode herdar
@@ -84,6 +86,15 @@ static char *pegar(const char *caminho, int *status) {
   cab[0] = "Accept: application/json";
   cab[1] = NULL;
   return rede_baixar_st(completo, 20, cab, status);
+}
+
+static char *postarOAuth2(const char *caminho, const char *corpoJson, int *status) {
+  char completo[300];
+  const char *cab[2];
+  snprintf(completo, sizeof completo, "%s%s", SMK_BASE, caminho);
+  cab[0] = "Accept: application/json";
+  cab[1] = NULL;
+  return rede_postar_st(completo, 20, cab, corpoJson, status);
 }
 
 // ---------------------------------------------------------------- disco
@@ -150,7 +161,8 @@ unsigned long long simklauth_credencial_copiar(char *dst, size_t tam) {
 
 static void zerarEstado(void) {
   credGeracao++;
-  token[0] = userCode[0] = url[0] = erro[0] = 0;
+  token[0] = userCode[0] = deviceCode[0] = url[0] = erro[0] = 0;
+  oauth2 = 0;
   tokenNovo = 0;
   comecouMs = 0;
   falhasSeguidas = 0;
@@ -220,8 +232,8 @@ int simklauth_invalidar_se(unsigned long long cred) {
 
 static void *fioPedir(void *u) {
   char *r;
-  int st = 0;
-  char uc[48] = "", vu[200] = "";
+  int st = 0, useOAuth2 = 0;
+  char uc[48] = "", dc[160] = "", vu[200] = "";
   unsigned novoLimite = 0, novoPasso = 0;
   (void)u;
 
@@ -237,10 +249,23 @@ static void *fioPedir(void *u) {
   }
 
   r = pegar("/oauth/pin", &st);
+  if (st == 400 && r && (strstr(r, "oauth2/device") || strstr(r, "unauthorized_client"))) {
+    Jsw w;
+    free(r);
+    jsw_iniciar(&w);
+    jsw_obj_ini(&w);
+    jsw_cs(&w, "client_id", nuvem_simkl_cliente());
+    jsw_obj_fim(&w);
+    st = 0;
+    r = postarOAuth2("/oauth2/device", jsw_texto_final(&w), &st);
+    jsw_livre(&w);
+    useOAuth2 = 1;
+  }
   if (r && st >= 200 && st < 300) {
     const char *fim = r + strlen(r);
     double expira;
     js_texto(r, fim, "user_code", uc, sizeof uc);
+    js_texto(r, fim, "device_code", dc, sizeof dc);
     // O campo aparece nas duas grafias na documentacao; aceitar as duas evita
     // uma tela vazia por causa de um "i" a menos.
     if (!js_texto(r, fim, "verification_url", vu, sizeof vu))
@@ -259,7 +284,9 @@ static void *fioPedir(void *u) {
     return NULL;
   }
   erro[0] = 0;
+  oauth2 = useOAuth2;
   snprintf(userCode, sizeof userCode, "%s", uc);
+  snprintf(deviceCode, sizeof deviceCode, "%s", dc);
   snprintf(url, sizeof url, "%s", vu);
   // Cada codigo novo traz o relogio dele; sem o campo, o padrao — nunca o
   // limite do codigo anterior.
@@ -267,7 +294,7 @@ static void *fioPedir(void *u) {
   passoMs = novoPasso ? novoPasso : SMK_POLL_MS;
   falhasSeguidas = 0;
   comecouMs = 0;
-  if (!userCode[0]) {
+  if (!userCode[0] || (oauth2 && !deviceCode[0])) {
     snprintf(erro, sizeof erro, i18n("nao consegui pedir o codigo ao Simkl (HTTP %d)"), st);
     estado = SMK_ERRO;
   } else {
@@ -287,10 +314,25 @@ static void *fioPedir(void *u) {
 // recusado segundos depois de aparecer. So e fim de verdade: expirar o prazo
 // (simklauth_passo) ou o Simkl dizer que negou/expirou/nao existe.
 SmkPoll simklauth_classificar(int st, const char *corpo, char *tk, unsigned tam) {
-  char res[16] = "", msg[120] = "";
+  char res[16] = "", msg[120] = "", err[64] = "";
   const char *fim;
   if (tk && tam) tk[0] = 0;
   if (st == 429) return SMK_POLL_LENTO;
+  if (st == 400 && corpo) {
+    fim = corpo + strlen(corpo);
+    if (js_texto(corpo, fim, "error", err, sizeof err)) {
+      char e[64];
+      unsigned i;
+      for (i = 0; i < sizeof e - 1 && err[i]; i++)
+        e[i] = (char)((err[i] >= 'A' && err[i] <= 'Z') ? err[i] + 32 : err[i]);
+      e[i] = 0;
+      if (strstr(e, "authorization_pending")) return SMK_POLL_ESPERA;
+      if (strstr(e, "slow_down")) return SMK_POLL_LENTO;
+      if (strstr(e, "expired") || strstr(e, "denied") || strstr(e, "invalid") || strstr(e, "unauthorized"))
+        return SMK_POLL_NEGADO;
+    }
+    return SMK_POLL_FALHA;
+  }
   if (!corpo || st < 200 || st >= 300) return SMK_POLL_FALHA;
   fim = corpo + strlen(corpo);
   if (tk && tam && js_texto(corpo, fim, "access_token", tk, tam) && tk[0]) return SMK_POLL_OK;
@@ -318,8 +360,20 @@ static void *fioPoll(void *u) {
   char caminho[120], *r;
   int st = 0;
   (void)u;
-  snprintf(caminho, sizeof caminho, "/oauth/pin/%s", userCodeFio);
-  r = pegar(caminho, &st);
+  if (oauth2Fio) {
+    Jsw w;
+    jsw_iniciar(&w);
+    jsw_obj_ini(&w);
+    jsw_cs(&w, "grant_type", "urn:ietf:params:oauth:grant-type:device_code");
+    jsw_cs(&w, "client_id", nuvem_simkl_cliente());
+    jsw_cs(&w, "device_code", deviceCodeFio);
+    jsw_obj_fim(&w);
+    r = postarOAuth2("/oauth2/token", jsw_texto_final(&w), &st);
+    jsw_livre(&w);
+  } else {
+    snprintf(caminho, sizeof caminho, "/oauth/pin/%s", userCodeFio);
+    r = pegar(caminho, &st);
+  }
   pthread_mutex_lock(&trava);
   if (!mesmaConta(usuarioFio)) {
     pthread_mutex_unlock(&trava);
@@ -396,7 +450,9 @@ static void soltar(void *(*rotina)(void *)) {
   fioPronto = 0;
   gerFio = geracao;
   perfilFio = perfil;
+  oauth2Fio = oauth2;
   snprintf(userCodeFio, sizeof userCodeFio, "%s", userCode);
+  snprintf(deviceCodeFio, sizeof deviceCodeFio, "%s", deviceCode);
   if (pthread_create(&fio, NULL, rotina, NULL) == 0) { pthread_detach(fio); fioVivo = 1; }
   else { snprintf(erro, sizeof erro, "sem fio para falar com o Simkl"); estado = SMK_ERRO; }
 }

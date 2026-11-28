@@ -10,31 +10,34 @@
 #include "ilha.h"
 #include "ponteiro.h"
 #include "idioma.h"
+#include <math.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define DOM_INFO_MAX        12
-#define DOM_BTN_MAX         32
+#define DOM_TILE_MAX        48
+#define DOM_COLS_DEF        4
+#define DOM_COLS_MIN        2
+#define DOM_COLS_MAX        6
 #define DOM_TIMEOUT_MS      3000u
-#define DOM_REFRESH_MS      5000u
-#define DOM_ROW_H           84.0f
-#define DOM_ROW_GAP         12.0f
-#define DOM_CARD_H          118.0f
-#define DOM_CARD_GAP        16.0f
+#define DOM_REFRESH_MS      2000u
+#define DOM_TILE_H          128.0f
+#define DOM_GAP             14.0f
+
+enum { DOM_KIND_INFO = 0, DOM_KIND_BTN = 1 };
 
 typedef struct {
+  int  kind;
+  int  btnId;
+  int  active;
+  int  col, row;
+  int  colSpan, rowSpan;
   char label[96];
-  char value[96];
-} DomInfo;
-
-typedef struct {
-  int  id;
-  char label[96];
-  char state[32];
-} DomBtn;
+  char value[96];   // value (INFO) or state (BTN: ON/OFF/ATTIVA)
+  char icon[32];
+} DomTile;
 
 typedef struct {
   uint64_t gen;
@@ -53,19 +56,18 @@ static int      gHasData = 0;
 static int      gPendingErrToast = 0;
 static Uint32   gLastDoneMs = 0;
 static int      gNeedInitial = 0;
-static DomInfo  gInfos[DOM_INFO_MAX];
-static int      gNInfos = 0;
-static DomBtn   gBtns[DOM_BTN_MAX];
-static int      gNBtns = 0;
+static int      gGridCols = DOM_COLS_DEF;
+static DomTile  gTiles[DOM_TILE_MAX];
+static int      gNTiles = 0;
 static char     gErrMsg[160];
 
-static int   gFoco = 0;
+static int   gFoco = -1;            // index into gTiles of currently focused BTN tile
 static int   gSair = 0;
 static int   gPediuRelogio = 0;
 static float gScrollY = 0.0f;
-static float gAnimFoco[DOM_BTN_MAX];
-static float gListTop = 340.0f;
-static float gListH = 620.0f;
+static float gAnimFoco[DOM_TILE_MAX];
+static float gGridTop = 158.0f;
+static float gGridVisH = 840.0f;
 
 static void initMtx(void) { gMtx = SDL_CreateMutex(); }
 static SDL_mutex *mtx(void) { pthread_once(&gMtxOnce, initMtx); return gMtx; }
@@ -81,44 +83,141 @@ static void trimCopy(char *dst, size_t cap, const char *src, size_t len) {
   dst[n] = 0;
 }
 
+static int eqNoCase(const char *s, const char *target) {
+  while (*s && *target) {
+    char a = *s++;
+    char b = *target++;
+    if (a >= 'a' && a <= 'z') a = (char)(a - 'a' + 'A');
+    if (b >= 'a' && b <= 'z') b = (char)(b - 'a' + 'A');
+    if (a != b) return 0;
+  }
+  return *s == 0 && *target == 0;
+}
+
+static int splitFields(const char *line, const char *lineEnd,
+                       const char **starts, size_t *lens, int maxFields) {
+  int n = 0;
+  const char *p = line;
+  while (n < maxFields) {
+    const char *sep = memchr(p, '|', (size_t)(lineEnd - p));
+    if (!sep) {
+      starts[n] = p;
+      lens[n] = (size_t)(lineEnd - p);
+      n++;
+      break;
+    }
+    starts[n] = p;
+    lens[n] = (size_t)(sep - p);
+    n++;
+    p = sep + 1;
+  }
+  return n;
+}
+
+static int clampInt(int v, int lo, int hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
 static int parseBody(const char *body, size_t len,
-                     DomInfo *infos, int *nInfos,
-                     DomBtn *btns, int *nBtns) {
-  int ni = 0, nb = 0;
+                     int *outCols, DomTile *tiles, int *nTiles) {
+  int nt = 0;
+  int cols = DOM_COLS_DEF;
+  int autoCol = 0, autoRow = 0;
+  int hasInfoSection = 0;
   const char *p = body, *end = body + len;
+
   while (p < end) {
     const char *nl = memchr(p, '\n', (size_t)(end - p));
     const char *lineEnd = nl ? nl : end;
     if (lineEnd > p) {
-      const char *p1 = memchr(p, '|', (size_t)(lineEnd - p));
-      if (p1) {
-        size_t tagLen = (size_t)(p1 - p);
-        if (tagLen == 4 && memcmp(p, "INFO", 4) == 0 && ni < DOM_INFO_MAX) {
-          const char *p2 = memchr(p1 + 1, '|', (size_t)(lineEnd - (p1 + 1)));
-          if (p2) {
-            trimCopy(infos[ni].label, sizeof infos[ni].label, p1 + 1, (size_t)(p2 - (p1 + 1)));
-            trimCopy(infos[ni].value, sizeof infos[ni].value, p2 + 1, (size_t)(lineEnd - (p2 + 1)));
-            if (infos[ni].label[0] || infos[ni].value[0]) ni++;
-          }
-        } else if (tagLen == 3 && memcmp(p, "BTN", 3) == 0 && nb < DOM_BTN_MAX) {
-          const char *p2 = memchr(p1 + 1, '|', (size_t)(lineEnd - (p1 + 1)));
-          const char *p3 = p2 ? memchr(p2 + 1, '|', (size_t)(lineEnd - (p2 + 1))) : NULL;
-          if (p2 && p3) {
-            char idBuf[24];
-            trimCopy(idBuf, sizeof idBuf, p1 + 1, (size_t)(p2 - (p1 + 1)));
-            btns[nb].id = atoi(idBuf);
-            trimCopy(btns[nb].label, sizeof btns[nb].label, p2 + 1, (size_t)(p3 - (p2 + 1)));
-            trimCopy(btns[nb].state, sizeof btns[nb].state, p3 + 1, (size_t)(lineEnd - (p3 + 1)));
-            if (btns[nb].label[0]) nb++;
-          }
+      const char *fs[12];
+      size_t fl[12];
+      int nf = splitFields(p, lineEnd, fs, fl, 12);
+      if (nf >= 2 && fl[0] == 4 && memcmp(fs[0], "GRID", 4) == 0) {
+        char buf[16];
+        trimCopy(buf, sizeof buf, fs[1], fl[1]);
+        cols = clampInt(atoi(buf), DOM_COLS_MIN, DOM_COLS_MAX);
+      } else if (nf >= 3 && fl[0] == 4 && memcmp(fs[0], "INFO", 4) == 0 && nt < DOM_TILE_MAX) {
+        DomTile *t = &tiles[nt];
+        memset(t, 0, sizeof *t);
+        t->kind = DOM_KIND_INFO;
+        t->btnId = -1;
+        trimCopy(t->label, sizeof t->label, fs[1], fl[1]);
+        trimCopy(t->value, sizeof t->value, fs[2], fl[2]);
+        if (nf >= 4) trimCopy(t->icon, sizeof t->icon, fs[3], fl[3]);
+        else snprintf(t->icon, sizeof t->icon, "house");
+        if (nf >= 5) {
+          char abuf[8];
+          trimCopy(abuf, sizeof abuf, fs[4], fl[4]);
+          t->active = atoi(abuf) != 0;
+        } else {
+          t->active = 1;
         }
+        if (nf >= 9) {
+          char b[16];
+          trimCopy(b, sizeof b, fs[5], fl[5]); t->col = atoi(b);
+          trimCopy(b, sizeof b, fs[6], fl[6]); t->row = atoi(b);
+          trimCopy(b, sizeof b, fs[7], fl[7]); t->colSpan = clampInt(atoi(b), 1, cols);
+          trimCopy(b, sizeof b, fs[8], fl[8]); t->rowSpan = clampInt(atoi(b), 1, 2);
+          if (t->col + t->colSpan > cols) t->col = clampInt(cols - t->colSpan, 0, cols - 1);
+          if (t->row < 0) t->row = 0;
+        } else {
+          if (autoCol >= cols) { autoCol = 0; autoRow++; }
+          t->col = autoCol++;
+          t->row = autoRow;
+          t->colSpan = 1;
+          t->rowSpan = 1;
+          hasInfoSection = 1;
+        }
+        if (t->label[0] || t->value[0]) nt++;
+      } else if (nf >= 4 && fl[0] == 3 && memcmp(fs[0], "BTN", 3) == 0 && nt < DOM_TILE_MAX) {
+        DomTile *t = &tiles[nt];
+        char idBuf[24];
+        memset(t, 0, sizeof *t);
+        t->kind = DOM_KIND_BTN;
+        trimCopy(idBuf, sizeof idBuf, fs[1], fl[1]);
+        t->btnId = atoi(idBuf);
+        trimCopy(t->label, sizeof t->label, fs[2], fl[2]);
+        trimCopy(t->value, sizeof t->value, fs[3], fl[3]);
+        if (nf >= 5) trimCopy(t->icon, sizeof t->icon, fs[4], fl[4]);
+        else snprintf(t->icon, sizeof t->icon, "power");
+        if (nf >= 6) {
+          char abuf[8];
+          trimCopy(abuf, sizeof abuf, fs[5], fl[5]);
+          t->active = atoi(abuf) != 0;
+        } else {
+          t->active = eqNoCase(t->value, "ON") || eqNoCase(t->value, "ATTIVA") || eqNoCase(t->value, "ACTIVE");
+        }
+        if (nf >= 10) {
+          char b[16];
+          trimCopy(b, sizeof b, fs[6], fl[6]); t->col = atoi(b);
+          trimCopy(b, sizeof b, fs[7], fl[7]); t->row = atoi(b);
+          trimCopy(b, sizeof b, fs[8], fl[8]); t->colSpan = clampInt(atoi(b), 1, cols);
+          trimCopy(b, sizeof b, fs[9], fl[9]); t->rowSpan = clampInt(atoi(b), 1, 2);
+          if (t->col + t->colSpan > cols) t->col = clampInt(cols - t->colSpan, 0, cols - 1);
+          if (t->row < 0) t->row = 0;
+        } else {
+          if (hasInfoSection && autoCol > 0) { autoRow++; autoCol = 0; hasInfoSection = 0; }
+          if (autoCol >= cols) { autoCol = 0; autoRow++; }
+          t->col = autoCol++;
+          t->row = autoRow;
+          t->colSpan = 1;
+          t->rowSpan = 1;
+        }
+        if (t->label[0]) nt++;
       }
     }
     p = nl ? nl + 1 : end;
   }
-  *nInfos = ni;
-  *nBtns = nb;
-  return (ni > 0 || nb > 0);
+  *outCols = cols;
+  *nTiles = nt;
+  return nt > 0;
+}
+
+static int firstBtnIndex(const DomTile *tiles, int n) {
+  int i;
+  for (i = 0; i < n; i++) if (tiles[i].kind == DOM_KIND_BTN) return i;
+  return -1;
 }
 
 static void *workerThread(void *arg) {
@@ -126,9 +225,8 @@ static void *workerThread(void *arg) {
   DomReq *req = (DomReq *)arg;
   RedePedido p;
   RedeResposta r;
-  DomInfo infos[DOM_INFO_MAX];
-  DomBtn btns[DOM_BTN_MAX];
-  int ni = 0, nb = 0, ok = 0;
+  DomTile tiles[DOM_TILE_MAX];
+  int nt = 0, cols = DOM_COLS_DEF, ok = 0;
   char err[160] = "";
 
   memset(&p, 0, sizeof p);
@@ -143,7 +241,7 @@ static void *workerThread(void *arg) {
 
   rede_pedir(&p, &r);
   if (r.erro == REDE_OK && r.status >= 200 && r.status < 300 && r.corpo && r.n_corpo > 0) {
-    parseBody(r.corpo, r.n_corpo, infos, &ni, btns, &nb);
+    parseBody(r.corpo, r.n_corpo, &cols, tiles, &nt);
     ok = 1;
   } else if (r.erro == REDE_PRAZO) {
     snprintf(err, sizeof err, "%s", i18n("Tempo esgotado ao conectar à Domótica."));
@@ -161,20 +259,24 @@ static void *workerThread(void *arg) {
     gPressedId = -1;
     gLastDoneMs = SDL_GetTicks();
     if (ok) {
-      int prevId = (gFoco >= 0 && gFoco < gNBtns) ? gBtns[gFoco].id : -1;
-      memcpy(gInfos, infos, (size_t)ni * sizeof *infos);
-      gNInfos = ni;
-      memcpy(gBtns, btns, (size_t)nb * sizeof *btns);
-      gNBtns = nb;
+      int prevBtnId = (gFoco >= 0 && gFoco < gNTiles && gTiles[gFoco].kind == DOM_KIND_BTN)
+                        ? gTiles[gFoco].btnId : -1;
+      gGridCols = cols;
+      if (nt > 0) memcpy(gTiles, tiles, (size_t)nt * sizeof *tiles);
+      gNTiles = nt;
       gHasData = 1;
       gErrMsg[0] = 0;
-      if (prevId >= 0) {
+      gFoco = -1;
+      if (prevBtnId >= 0) {
         int i;
-        for (i = 0; i < gNBtns; i++) {
-          if (gBtns[i].id == prevId) { gFoco = i; break; }
+        for (i = 0; i < gNTiles; i++) {
+          if (gTiles[i].kind == DOM_KIND_BTN && gTiles[i].btnId == prevBtnId) {
+            gFoco = i;
+            break;
+          }
         }
       }
-      if (gFoco >= gNBtns) gFoco = gNBtns > 0 ? gNBtns - 1 : 0;
+      if (gFoco < 0) gFoco = firstBtnIndex(gTiles, gNTiles);
     } else {
       snprintf(gErrMsg, sizeof gErrMsg, "%s", err);
       if (req->isPress || !hadErr) gPendingErrToast = 1;
@@ -196,8 +298,8 @@ static void dispatchRequest(int isPress, int btnId) {
     gInFlight = 0;
     gPressedId = -1;
     gHasData = 0;
-    gNInfos = 0;
-    gNBtns = 0;
+    gNTiles = 0;
+    gFoco = -1;
     snprintf(gErrMsg, sizeof gErrMsg, "%s", i18n("Não configurado"));
     SDL_UnlockMutex(mtx());
     return;
@@ -239,19 +341,19 @@ void domotica_iniciar(void) {
   gInFlight = 0;
   gPressedId = -1;
   gHasData = 0;
-  gNInfos = 0;
-  gNBtns = 0;
+  gNTiles = 0;
+  gGridCols = DOM_COLS_DEF;
   gErrMsg[0] = 0;
   gPendingErrToast = 0;
   gLastDoneMs = 0;
   gNeedInitial = 1;
+  gFoco = -1;
   SDL_UnlockMutex(mtx());
 
-  gFoco = 0;
   gSair = 0;
   gPediuRelogio = 0;
   gScrollY = 0.0f;
-  for (i = 0; i < DOM_BTN_MAX; i++) gAnimFoco[i] = 0.0f;
+  for (i = 0; i < DOM_TILE_MAX; i++) gAnimFoco[i] = 0.0f;
   dispatchRequest(0, -1);
 }
 
@@ -264,8 +366,62 @@ void domotica_encerrar(void) {
   SDL_UnlockMutex(mtx());
 }
 
+static void tileCenter(const DomTile *t, float *cx, float *cy) {
+  *cx = (float)t->col + (float)t->colSpan * 0.5f;
+  *cy = (float)t->row + (float)t->rowSpan * 0.5f;
+}
+
+// Geometric D-pad step among BTN tiles only; returns 1 if focus moved, 0 if edge reached.
+static int moveGridFocus(const DomTile *tiles, int n, int dx, int dy) {
+  int cur = gFoco;
+  int i, best = -1;
+  float bestScore = 1e9f;
+  float cx0, cy0;
+
+  if (cur < 0 || cur >= n || tiles[cur].kind != DOM_KIND_BTN) {
+    int first = firstBtnIndex(tiles, n);
+    if (first >= 0) { gFoco = first; return 1; }
+    return 0;
+  }
+
+  tileCenter(&tiles[cur], &cx0, &cy0);
+  for (i = 0; i < n; i++) {
+    float cx, cy, primary, cross, score;
+    if (i == cur || tiles[i].kind != DOM_KIND_BTN) continue;
+    tileCenter(&tiles[i], &cx, &cy);
+    if (dx < 0) {
+      if (cx >= cx0 - 0.05f) continue;
+      primary = cx0 - cx;
+      cross = fabsf(cy - cy0);
+    } else if (dx > 0) {
+      if (cx <= cx0 + 0.05f) continue;
+      primary = cx - cx0;
+      cross = fabsf(cy - cy0);
+    } else if (dy < 0) {
+      if (cy >= cy0 - 0.05f) continue;
+      primary = cy0 - cy;
+      cross = fabsf(cx - cx0);
+    } else {
+      if (cy <= cy0 + 0.05f) continue;
+      primary = cy - cy0;
+      cross = fabsf(cx - cx0);
+    }
+    score = primary + cross * 2.8f;
+    if (score < bestScore) {
+      bestScore = score;
+      best = i;
+    }
+  }
+  if (best >= 0) {
+    gFoco = best;
+    return 1;
+  }
+  return 0;
+}
+
 void domotica_evento(const SDL_Event *e) {
-  int nBtns, pressId = -1;
+  DomTile tiles[DOM_TILE_MAX];
+  int nTiles = 0, pressId = -1;
   SDL_Keycode k;
   int sc;
 
@@ -274,30 +430,40 @@ void domotica_evento(const SDL_Event *e) {
   k = e->key.keysym.sym;
   sc = e->key.keysym.scancode;
 
-  SDL_LockMutex(mtx());
-  nBtns = gNBtns;
-  if (gFoco >= nBtns) gFoco = nBtns > 0 ? nBtns - 1 : 0;
-  if (gFoco >= 0 && gFoco < nBtns) pressId = gBtns[gFoco].id;
-  SDL_UnlockMutex(mtx());
-
   if (sc == NV_SCANCODE_BACK || k == SDLK_AC_BACK || k == SDLK_ESCAPE ||
-      k == SDLK_BACKSPACE || k == SDLK_DELETE || k == SDLK_LEFT) {
+      k == SDLK_BACKSPACE || k == SDLK_DELETE) {
     gSair = 1;
     return;
   }
 
+  SDL_LockMutex(mtx());
+  nTiles = gNTiles;
+  if (nTiles > 0) memcpy(tiles, gTiles, (size_t)nTiles * sizeof *tiles);
+  if (gFoco < 0 || gFoco >= nTiles || tiles[gFoco].kind != DOM_KIND_BTN) {
+    gFoco = firstBtnIndex(tiles, nTiles);
+  }
+  if (gFoco >= 0 && gFoco < nTiles && tiles[gFoco].kind == DOM_KIND_BTN) {
+    pressId = tiles[gFoco].btnId;
+  }
+  SDL_UnlockMutex(mtx());
+
   switch (k) {
+    case SDLK_LEFT:
+      if (!moveGridFocus(tiles, nTiles, -1, 0)) gSair = 1;
+      break;
+    case SDLK_RIGHT:
+      moveGridFocus(tiles, nTiles, 1, 0);
+      break;
     case SDLK_UP:
-      if (gFoco > 0) gFoco--;
-      else gPediuRelogio = 1;
+      if (!moveGridFocus(tiles, nTiles, 0, -1)) gPediuRelogio = 1;
       break;
     case SDLK_DOWN:
-      if (gFoco + 1 < nBtns) gFoco++;
+      moveGridFocus(tiles, nTiles, 0, 1);
       break;
     case SDLK_RETURN:
     case SDLK_KP_ENTER:
     case SDLK_SPACE:
-      if (nBtns > 0 && pressId >= 0) dispatchRequest(1, pressId);
+      if (pressId >= 0) dispatchRequest(1, pressId);
       break;
     default:
       break;
@@ -305,14 +471,18 @@ void domotica_evento(const SDL_Event *e) {
 }
 
 void domotica_atualizar(float dt, Uint32 agora) {
-  int nBtns = 0, inFlight = 0, needInit = 0, errToast = 0;
+  int nTiles = 0, inFlight = 0, needInit = 0, errToast = 0;
   char errCopy[160] = "";
   Uint32 lastDone = 0;
+  DomTile focoTile;
+  int hasFoco = 0;
   int i;
-  float passo, visH, alvo, maxScroll;
+  float passo = DOM_TILE_H + DOM_GAP;
+  float maxRowEnd = 0.0f;
+  float visH, maxScroll;
 
   SDL_LockMutex(mtx());
-  nBtns = gNBtns;
+  nTiles = gNTiles;
   inFlight = gInFlight;
   needInit = gNeedInitial;
   lastDone = gLastDoneMs;
@@ -320,6 +490,14 @@ void domotica_atualizar(float dt, Uint32 agora) {
     errToast = 1;
     gPendingErrToast = 0;
     snprintf(errCopy, sizeof errCopy, "%s", gErrMsg);
+  }
+  if (gFoco >= 0 && gFoco < nTiles && gTiles[gFoco].kind == DOM_KIND_BTN) {
+    focoTile = gTiles[gFoco];
+    hasFoco = 1;
+  }
+  for (i = 0; i < nTiles; i++) {
+    float endY = (float)(gTiles[i].row + gTiles[i].rowSpan) * passo - DOM_GAP;
+    if (endY > maxRowEnd) maxRowEnd = endY;
   }
   SDL_UnlockMutex(mtx());
 
@@ -333,17 +511,18 @@ void domotica_atualizar(float dt, Uint32 agora) {
     }
   }
 
-  if (gFoco >= nBtns) gFoco = nBtns > 0 ? nBtns - 1 : 0;
-  for (i = 0; i < nBtns && i < DOM_BTN_MAX; i++) {
+  for (i = 0; i < nTiles && i < DOM_TILE_MAX; i++) {
     gAnimFoco[i] = anim_mola(gAnimFoco[i], i == gFoco ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
   }
 
-  passo = DOM_ROW_H + DOM_ROW_GAP;
-  visH = gListH > DOM_ROW_H ? gListH : DOM_ROW_H;
-  alvo = (float)gFoco * passo;
-  if (alvo + DOM_ROW_H - gScrollY > visH) gScrollY = alvo + DOM_ROW_H - visH;
-  if (alvo - gScrollY < 0.0f) gScrollY = alvo;
-  maxScroll = nBtns > 0 ? (float)nBtns * passo - DOM_ROW_GAP - visH : 0.0f;
+  visH = gGridVisH > DOM_TILE_H ? gGridVisH : DOM_TILE_H;
+  if (hasFoco) {
+    float fy = (float)focoTile.row * passo;
+    float fh = (float)focoTile.rowSpan * DOM_TILE_H + (float)(focoTile.rowSpan - 1) * DOM_GAP;
+    if (fy + fh - gScrollY > visH) gScrollY = fy + fh - visH;
+    if (fy - gScrollY < 0.0f) gScrollY = fy;
+  }
+  maxScroll = maxRowEnd - visH;
   if (maxScroll < 0.0f) maxScroll = 0.0f;
   if (gScrollY > maxScroll) gScrollY = maxScroll;
   if (gScrollY < 0.0f) gScrollY = 0.0f;
@@ -361,48 +540,78 @@ int domotica_pediu_relogio(void) {
   return v;
 }
 
-static void ponteiroBtn(int i, int b) {
+static void ponteiroTile(int i, int b) {
   (void)b;
-  if (i >= 0 && i < gNBtns) gFoco = i;
+  if (i >= 0 && i < gNTiles && gTiles[i].kind == DOM_KIND_BTN) gFoco = i;
 }
 
-static int eqState(const char *s, const char *target) {
-  while (*s && *target) {
-    char a = *s++;
-    char b = *target++;
-    if (a >= 'a' && a <= 'z') a = (char)(a - 'a' + 'A');
-    if (b >= 'a' && b <= 'z') b = (char)(b - 'a' + 'A');
-    if (a != b) return 0;
+static const char *resolveIconAsset(const char *name) {
+  if (!name || !name[0]) return "aj_house";
+  if (!strcmp(name, "flame")) return "aj_flame";
+  if (!strcmp(name, "lightbulb")) return "aj_lightbulb";
+  if (!strcmp(name, "thermometer")) return "aj_thermometer";
+  if (!strcmp(name, "droplet")) return "aj_droplet";
+  if (!strcmp(name, "fan")) return "aj_fan";
+  if (!strcmp(name, "plug")) return "aj_plug";
+  if (!strcmp(name, "power")) return "aj_power";
+  if (!strcmp(name, "sparkles")) return "aj_sparkles";
+  if (!strcmp(name, "sun")) return "aj_sun-dim";
+  if (!strcmp(name, "moon")) return "aj_moon";
+  if (!strcmp(name, "cloud")) return "aj_cloud";
+  if (!strcmp(name, "cloud-sun")) return "aj_cloud-sun";
+  if (!strcmp(name, "cloud-rain")) return "aj_cloud-rain";
+  if (!strcmp(name, "cloud-lightning")) return "aj_cloud-lightning";
+  if (!strcmp(name, "snowflake")) return "aj_snowflake";
+  return "aj_house";
+}
+
+static void resolveIconColor(const char *name, int active, float *r, float *g, float *b) {
+  if (!active) {
+    *r = 0.50f; *g = 0.53f; *b = 0.58f;
+    return;
   }
-  return *s == 0 && *target == 0;
+  if (!strcmp(name, "flame")) { *r = 1.00f; *g = 0.42f; *b = 0.17f; return; }
+  if (!strcmp(name, "lightbulb")) { *r = 0.98f; *g = 0.78f; *b = 0.22f; return; }
+  if (!strcmp(name, "sun")) { *r = 0.98f; *g = 0.82f; *b = 0.24f; return; }
+  if (!strcmp(name, "cloud-sun")) { *r = 0.98f; *g = 0.86f; *b = 0.36f; return; }
+  if (!strcmp(name, "cloud-rain")) { *r = 0.38f; *g = 0.68f; *b = 0.98f; return; }
+  if (!strcmp(name, "cloud-lightning")) { *r = 0.68f; *g = 0.56f; *b = 0.98f; return; }
+  if (!strcmp(name, "snowflake")) { *r = 0.72f; *g = 0.92f; *b = 1.00f; return; }
+  if (!strcmp(name, "cloud")) { *r = 0.82f; *g = 0.86f; *b = 0.92f; return; }
+  if (!strcmp(name, "moon")) { *r = 0.78f; *g = 0.72f; *b = 0.98f; return; }
+  if (!strcmp(name, "thermometer")) { *r = 0.98f; *g = 0.58f; *b = 0.28f; return; }
+  if (!strcmp(name, "droplet")) { *r = 0.28f; *g = 0.76f; *b = 0.98f; return; }
+  if (!strcmp(name, "fan")) { *r = 0.34f; *g = 0.85f; *b = 0.78f; return; }
+  if (!strcmp(name, "sparkles")) { *r = 0.38f; *g = 0.68f; *b = 0.98f; return; }
+  if (!strcmp(name, "plug") || !strcmp(name, "power")) { *r = 0.26f; *g = 0.82f; *b = 0.48f; return; }
+  *r = 0.86f; *g = 0.90f; *b = 0.96f;
 }
 
 void domotica_desenhar(Uint32 agora) {
-  DomInfo infos[DOM_INFO_MAX];
-  DomBtn btns[DOM_BTN_MAX];
-  int nInfos, nBtns, hasData, inFlight, pressedId;
+  DomTile tiles[DOM_TILE_MAX];
+  int nTiles, cols, hasData, inFlight, pressedId;
   char errCopy[160];
   float x0 = ajustes_conteudo_x();
   float xDir = NV_TELA_W - NV_LEGACY_CONTENT_RIGHT;
   float availW = xDir - x0;
-  float yCursor;
+  float yCursor, cellW;
   float ar, ag, ab;
   int vidro = ajustes_vidro();
   int i;
   (void)agora;
 
   SDL_LockMutex(mtx());
-  nInfos = gNInfos;
-  nBtns = gNBtns;
+  nTiles = gNTiles;
+  cols = gGridCols;
   hasData = gHasData;
   inFlight = gInFlight;
   pressedId = gPressedId;
-  if (nInfos > 0) memcpy(infos, gInfos, (size_t)nInfos * sizeof *infos);
-  if (nBtns > 0) memcpy(btns, gBtns, (size_t)nBtns * sizeof *btns);
+  if (nTiles > 0) memcpy(tiles, gTiles, (size_t)nTiles * sizeof *tiles);
   snprintf(errCopy, sizeof errCopy, "%s", gErrMsg);
   SDL_UnlockMutex(mtx());
 
   if (availW < 400.0f) availW = 400.0f;
+  cols = clampInt(cols, DOM_COLS_MIN, DOM_COLS_MAX);
   ajustes_acento(&ar, &ag, &ab);
 
   if (!menu_pilula_titulo()) {
@@ -427,137 +636,110 @@ void domotica_desenhar(Uint32 agora) {
     yCursor += 44.0f;
   }
 
-  if (nInfos > 0) {
-    int perRow = nInfos <= 4 ? nInfos : 4;
-    int rows = (nInfos + perRow - 1) / perRow;
-    int r;
-    for (r = 0; r < rows; r++) {
-      int start = r * perRow;
-      int count = nInfos - start;
-      float cardW;
-      int c;
-      if (count > perRow) count = perRow;
-      cardW = (availW - DOM_CARD_GAP * (float)(count - 1)) / (float)count;
-      for (c = 0; c < count; c++) {
-        const DomInfo *inf = &infos[start + c];
-        GfxRect card = {
-          x0 + (float)c * (cardW + DOM_CARD_GAP),
-          yCursor,
-          cardW,
-          DOM_CARD_H
-        };
-        float raio = 22.0f / DOM_CARD_H;
-        float pad = 22.0f;
-        TxtLinha lbl, val;
-        if (vidro) {
-          gfx_vidro_chip(card, raio, 0.08f, 1.0f);
-        } else {
-          gfx_cor(card, raio, 0.12f, 0.13f, 0.16f, 0.92f);
-          gfx_anel(card, raio, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
-        }
-        lbl = txt_linha_corta(TXT_ILHA_SUB, inf->label, 174, 178, 190, 255, cardW - 2.0f * pad);
-        txt_desenhar_alpha(lbl, card.x + pad, card.y + 20.0f, 1.0f);
-        val = txt_linha_corta(TXT_AJ_INSP, inf->value, 246, 247, 250, 255, cardW - 2.0f * pad);
-        txt_desenhar_alpha(val, card.x + pad, card.y + 52.0f, 1.0f);
-      }
-      yCursor += DOM_CARD_H + DOM_CARD_GAP;
-    }
-    yCursor += 10.0f;
-  }
+  gGridTop = yCursor;
+  gGridVisH = (NV_TELA_H - NV_MARGEM_Y) - gGridTop;
+  if (gGridVisH < DOM_TILE_H) gGridVisH = DOM_TILE_H;
 
-  gListTop = yCursor;
-  gListH = (NV_TELA_H - NV_MARGEM_Y) - gListTop;
-  if (gListH < DOM_ROW_H) gListH = DOM_ROW_H;
-
-  if (nBtns == 0) {
+  if (nTiles == 0) {
     const char *msg = (!hasData && inFlight) ? i18n("Carregando")
                     : errCopy[0] ? errCopy
                     : i18n("Nenhum item configurado.");
     TxtLinha empty = txt_linha_corta(TXT_BODY, msg, 180, 184, 196, 255, availW);
-    txt_desenhar_alpha(empty, x0, gListTop + 16.0f, 1.0f);
+    txt_desenhar_alpha(empty, x0, gGridTop + 16.0f, 1.0f);
     return;
   }
 
-  gfx_recorte(x0 - 8.0f, gListTop - 8.0f, availW + 16.0f, gListH + 16.0f);
-  for (i = 0; i < nBtns; i++) {
-    const DomBtn *b = &btns[i];
-    float ry = gListTop + (float)i * (DOM_ROW_H + DOM_ROW_GAP) - gScrollY;
-    GfxRect row = { x0, ry, availW, DOM_ROW_H };
-    float raio = 18.0f / DOM_ROW_H;
-    float f = (i < DOM_BTN_MAX) ? gAnimFoco[i] : 0.0f;
-    int emFoco = (i == gFoco);
-    int isOn = eqState(b->state, "ON");
-    int isAttiva = eqState(b->state, "ATTIVA") || eqState(b->state, "ACTIVE");
-    int busyBtn = (inFlight == 2 && pressedId == b->id);
-    const char *badgeTxt = busyBtn ? "..." : b->state;
-    float pr, pg, pb, pa;
-    float badgeW, badgeH = 42.0f;
-    GfxRect pill;
-    TxtLinha lNome, lBadge;
+  cellW = (availW - DOM_GAP * (float)(cols - 1)) / (float)cols;
+  gfx_recorte(x0 - 8.0f, gGridTop - 8.0f, availW + 16.0f, gGridVisH + 16.0f);
 
-    if (ry + DOM_ROW_H < gListTop - 16.0f || ry > gListTop + gListH + 16.0f) continue;
+  for (i = 0; i < nTiles; i++) {
+    const DomTile *t = &tiles[i];
+    float rw = (float)t->colSpan * cellW + (float)(t->colSpan - 1) * DOM_GAP;
+    float rh = (float)t->rowSpan * DOM_TILE_H + (float)(t->rowSpan - 1) * DOM_GAP;
+    float rx = x0 + (float)t->col * (cellW + DOM_GAP);
+    float ry = gGridTop + (float)t->row * (DOM_TILE_H + DOM_GAP) - gScrollY;
+    GfxRect card = { rx, ry, rw, rh };
+    float raio = 20.0f / rh;
+    float ir, ig, ib;
+    const char *icoAsset = resolveIconAsset(t->icon);
+    float f = (i < DOM_TILE_MAX) ? gAnimFoco[i] : 0.0f;
+    int emFoco = (t->kind == DOM_KIND_BTN && i == gFoco);
 
-    if (ry + DOM_ROW_H >= gListTop && ry <= gListTop + gListH)
-      ponteiro_alvo(row.x, row.y, row.w, row.h, ponteiroBtn, NULL, i, 0);
+    if (ry + rh < gGridTop - 16.0f || ry > gGridTop + gGridVisH + 16.0f) continue;
+
+    if (t->kind == DOM_KIND_BTN && ry + rh >= gGridTop && ry <= gGridTop + gGridVisH) {
+      ponteiro_alvo(card.x, card.y, card.w, card.h, ponteiroTile, NULL, i, 0);
+    }
 
     if (vidro) {
-      gfx_vidro_chip(row, raio, emFoco ? 0.16f : 0.08f, 1.0f);
-      if (f > 0.01f) gfx_cor(row, raio, 1.0f, 1.0f, 1.0f, 0.08f * f);
+      gfx_vidro_chip(card, raio, emFoco ? 0.16f : 0.08f, 1.0f);
+      if (f > 0.01f) gfx_cor(card, raio, 1.0f, 1.0f, 1.0f, 0.08f * f);
     } else {
       float bgR = emFoco ? 0.19f : 0.12f;
       float bgG = emFoco ? 0.21f : 0.13f;
       float bgB = emFoco ? 0.26f : 0.16f;
-      gfx_cor(row, raio, bgR, bgG, bgB, 0.94f);
+      gfx_cor(card, raio, bgR, bgG, bgB, 0.94f);
     }
 
-    if (emFoco || f > 0.05f) {
+    if (t->kind == DOM_KIND_BTN && (emFoco || f > 0.05f)) {
       float al = emFoco ? 1.0f : f;
       if (vidro && !ajustes_foco_acento()) {
-        gfx_anel_fora(row, raio, 2.0f, 2.5f, 1.0f, 1.0f, 1.0f, 0.92f * al);
+        gfx_anel_fora(card, raio, 2.0f, 2.5f, 1.0f, 1.0f, 1.0f, 0.92f * al);
       } else {
-        gfx_anel_fora(row, raio, 2.0f, 3.0f, ar, ag, ab, al);
+        gfx_anel_fora(card, raio, 2.0f, 3.0f, ar, ag, ab, al);
       }
     } else {
-      gfx_anel(row, raio, 1.0f, 1.0f, 1.0f, 1.0f, 0.07f);
+      gfx_anel(card, raio, 1.0f, 1.0f, 1.0f, 1.0f, 0.07f);
     }
 
-    if (isOn) {
-      pr = 0.14f; pg = 0.72f; pb = 0.40f; pa = 0.95f;
-    } else if (isAttiva) {
-      pr = ar; pg = ag; pb = ab; pa = 0.92f;
-    } else {
-      pr = 1.0f; pg = 1.0f; pb = 1.0f; pa = 0.12f;
-    }
+    resolveIconColor(t->icon, t->active, &ir, &ig, &ib);
+    gfx_icone((GfxRect){ card.x + 20.0f, card.y + 18.0f, 32.0f, 32.0f }, icoAsset, ir, ig, ib, 1.0f);
 
     {
-      int bw = txt_largura(TXT_AJ_CHIP, badgeTxt);
-      badgeW = (float)bw + 34.0f;
-      if (badgeW < 88.0f) badgeW = 88.0f;
+      TxtLinha lbl = txt_linha_corta(TXT_ILHA_SUB, t->label, 188, 192, 204, 255, card.w - 78.0f);
+      txt_desenhar_alpha(lbl, card.x + 62.0f, card.y + 22.0f, 1.0f);
     }
-    pill = (GfxRect){
-      row.x + row.w - 22.0f - badgeW,
-      row.y + (row.h - badgeH) * 0.5f,
-      badgeW,
-      badgeH
-    };
-    gfx_cor(pill, 0.5f, pr, pg, pb, pa);
 
-    lBadge = txt_linha(TXT_AJ_CHIP, badgeTxt,
-                       (isOn || isAttiva) ? 255 : 210,
-                       (isOn || isAttiva) ? 255 : 213,
-                       (isOn || isAttiva) ? 255 : 220, 255);
-    txt_desenhar_alpha(lBadge,
-                       pill.x + (pill.w - (float)lBadge.w) * 0.5f,
-                       pill.y + (pill.h - (float)lBadge.h) * 0.5f,
-                       1.0f);
+    if (t->kind == DOM_KIND_INFO) {
+      TxtLinha val = txt_linha_corta(TXT_AJ_INSP, t->value, 246, 247, 250, 255, card.w - 40.0f);
+      txt_desenhar_alpha(val, card.x + 20.0f, card.y + card.h - 54.0f, 1.0f);
+    } else {
+      int isOn = eqNoCase(t->value, "ON");
+      int isAttiva = eqNoCase(t->value, "ATTIVA") || eqNoCase(t->value, "ACTIVE");
+      int busyBtn = (inFlight == 2 && pressedId == t->btnId);
+      const char *badgeTxt = busyBtn ? "..." : t->value;
+      float pr, pg, pb, pa;
+      float badgeW, badgeH = 38.0f;
+      GfxRect pill;
+      TxtLinha lBadge;
 
-    lNome = txt_linha_corta(TXT_BODY, b->label,
-                            emFoco ? 255 : 232,
-                            emFoco ? 255 : 234,
-                            emFoco ? 255 : 238,
-                            255,
-                            row.w - badgeW - 72.0f);
-    txt_desenhar_alpha(lNome, row.x + 26.0f, row.y + (row.h - (float)lNome.h) * 0.5f, 1.0f);
+      if (isOn) { pr = 0.14f; pg = 0.72f; pb = 0.40f; pa = 0.95f; }
+      else if (isAttiva) { pr = ar; pg = ag; pb = ab; pa = 0.92f; }
+      else { pr = 1.0f; pg = 1.0f; pb = 1.0f; pa = 0.12f; }
+
+      {
+        int bw = txt_largura(TXT_AJ_CHIP, badgeTxt);
+        badgeW = (float)bw + 30.0f;
+        if (badgeW < 84.0f) badgeW = 84.0f;
+        if (badgeW > card.w - 40.0f) badgeW = card.w - 40.0f;
+      }
+      pill = (GfxRect){
+        card.x + card.w - 18.0f - badgeW,
+        card.y + card.h - 18.0f - badgeH,
+        badgeW,
+        badgeH
+      };
+      gfx_cor(pill, 0.5f, pr, pg, pb, pa);
+      lBadge = txt_linha_corta(TXT_AJ_CHIP, badgeTxt,
+                               (isOn || isAttiva) ? 255 : 210,
+                               (isOn || isAttiva) ? 255 : 213,
+                               (isOn || isAttiva) ? 255 : 220,
+                               255, pill.w - 14.0f);
+      txt_desenhar_alpha(lBadge,
+                         pill.x + (pill.w - (float)lBadge.w) * 0.5f,
+                         pill.y + (pill.h - (float)lBadge.h) * 0.5f,
+                         1.0f);
+    }
   }
   gfx_sem_recorte();
 }

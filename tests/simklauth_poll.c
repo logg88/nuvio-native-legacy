@@ -45,10 +45,32 @@ char *rede_baixar_st(const char *url, int seg, const char *const *cab, int *st) 
     if (iRot < nRot) { *st = roteiro[iRot].st; return roteiro[iRot++].corpo ? strdup(roteiro[iRot - 1].corpo) : NULL; }
     *st = 200; return strdup("{\"result\":\"KO\",\"message\":\"Authorization pending\"}");
   }
+  if (nPedidos >= 2) {
+    *st = 400;
+    return strdup("{\"error\":\"unauthorized_client\",\"code\":400,\"message\":\"This client_id is an OAuth 2.0 app: use POST /oauth2/device instead of /oauth/pin\"}");
+  }
   nPedidos++;
   *st = 200;
   return strdup("{\"result\":\"OK\",\"user_code\":\"AB12\",\"verification_url\":\"https://simkl.com/pin\","
                 "\"expires_in\":600,\"interval\":5,\"device_code\":\"x\"}");
+}
+static int oauth2TokenPoll;
+char *rede_postar_st(const char *url, int seg, const char *const *cab, const char *corpo, int *st) {
+  (void)seg; (void)cab; (void)corpo;
+  if (strstr(url, "/oauth2/device")) {
+    *st = 200;
+    return strdup("{\"device_code\":\"dev123\",\"user_code\":\"OAUTH2-PIN\",\"verification_uri\":\"https://simkl.com/pin\",\"expires_in\":900,\"interval\":5}");
+  }
+  if (strstr(url, "/oauth2/token")) {
+    if (oauth2TokenPoll++ == 0) {
+      *st = 400;
+      return strdup("{\"error\":\"authorization_pending\"}");
+    }
+    *st = 200;
+    return strdup("{\"access_token\":\"TOKEN-OAUTH2\"}");
+  }
+  *st = 404;
+  return NULL;
 }
 
 #include <unistd.h>
@@ -71,6 +93,10 @@ int main(void) {
   assert(simklauth_classificar(200, "<html>Just a moment</html>", t, sizeof t) == SMK_POLL_FALHA);
   assert(simklauth_classificar(503, "{}", t, sizeof t) == SMK_POLL_FALHA);        // antes: erro fatal
   assert(simklauth_classificar(0, NULL, t, sizeof t) == SMK_POLL_FALHA);
+  assert(simklauth_classificar(400, "{\"error\":\"authorization_pending\"}", t, sizeof t) == SMK_POLL_ESPERA);
+  assert(simklauth_classificar(400, "{\"error\":\"slow_down\"}", t, sizeof t) == SMK_POLL_LENTO);
+  assert(simklauth_classificar(400, "{\"error\":\"expired_token\"}", t, sizeof t) == SMK_POLL_NEGADO);
+  assert(simklauth_classificar(400, "{\"error\":\"access_denied\"}", t, sizeof t) == SMK_POLL_NEGADO);
   printf("ok  classificacao das respostas do poll\n");
 
   // --- fluxo: lixo transitorio no meio nao derruba; ritmo = interval; so um PIN
@@ -102,6 +128,14 @@ int main(void) {
   simklauth_cancelar(); simklauth_comecar();
   anda(teste_agora + 30000);
   assert(simklauth_estado() == SMK_ERRO);
+
+  // --- OAuth 2.0 Device Flow fallback (/oauth2/device -> /oauth2/token)
+  nPedidos = 2;
+  simklauth_cancelar(); simklauth_comecar();
+  anda(teste_agora + 2000);
+  assert(simklauth_estado() == SMK_AGUARDANDO && !strcmp(simklauth_codigo(), "OAUTH2-PIN"));
+  anda(teste_agora + 15000);
+  assert(simklauth_estado() == SMK_LIGADO && !strcmp(simklauth_token(), "TOKEN-OAUTH2"));
   printf("simklauth_poll: tudo ok\n");
   return 0;
 }
