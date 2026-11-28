@@ -42,13 +42,17 @@ typedef struct {
   int  colSpan, rowSpan;
   char label[96];
   char value[96];   // value (INFO) or state (BTN: ON/OFF/ATTIVA)
-  char icon[32];
+  char icon[48];
+  char iconColor[16];
+  char localAsset[64];
+  char iconUrl[280];
 } DomTile;
 
 typedef struct {
   uint64_t gen;
   int      isPress;
   int      btnId;
+  char     baseUrl[256];
   char     url[320];
 } DomReq;
 
@@ -181,6 +185,7 @@ static int parseBody(const char *body, size_t len,
           t->active = 1;
         }
         applyGridPos(t, fs, fl, 5, nf, cols, &autoCol, &autoRow, &hasInfoSection, 1);
+        if (nf >= 10) trimCopy(t->iconColor, sizeof t->iconColor, fs[9], fl[9]);
         if (t->label[0] || t->value[0]) nt++;
       } else if (nf >= 4 && fl[0] == 3 && memcmp(fs[0], "BTN", 3) == 0 && nt < DOM_TILE_MAX) {
         DomTile *t = &tiles[nt];
@@ -201,6 +206,7 @@ static int parseBody(const char *body, size_t len,
           t->active = eqNoCase(t->value, "ON") || eqNoCase(t->value, "ATTIVA") || eqNoCase(t->value, "ACTIVE");
         }
         applyGridPos(t, fs, fl, 6, nf, cols, &autoCol, &autoRow, &hasInfoSection, 0);
+        if (nf >= 11) trimCopy(t->iconColor, sizeof t->iconColor, fs[10], fl[10]);
         if (t->label[0]) nt++;
       } else if (nf >= 2 && fl[0] == 4 && memcmp(fs[0], "TEXT", 4) == 0 && nt < DOM_TILE_MAX) {
         DomTile *t = &tiles[nt];
@@ -233,6 +239,69 @@ static int firstBtnIndex(const DomTile *tiles, int n) {
   return -1;
 }
 
+static void sanitizeIconSlug(const char *src, char *dst, size_t cap) {
+  size_t i = 0;
+  if (!dst || !cap) return;
+  if (src) {
+    while (*src && i + 1 < cap) {
+      char ch = *src++;
+      if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
+      if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_') {
+        dst[i++] = ch;
+      }
+    }
+  }
+  dst[i] = 0;
+}
+
+static const char *resolveIconAssetAlias(const char *name) {
+  if (!name || !name[0]) return "aj_house";
+  if (!strcmp(name, "cinema")) return "aj_clapperboard";
+  if (!strcmp(name, "sun")) return "aj_sun-dim";
+  return NULL;
+}
+
+static void resolveTileIcons(DomTile *tiles, int nt, const char *baseUrl) {
+  char cleanBase[256] = "";
+  size_t blen;
+  int i;
+
+  if (baseUrl && baseUrl[0]) {
+    snprintf(cleanBase, sizeof cleanBase, "%s", baseUrl);
+    blen = strlen(cleanBase);
+    while (blen > 0 && cleanBase[blen - 1] == '/') cleanBase[--blen] = 0;
+  }
+
+  for (i = 0; i < nt; i++) {
+    DomTile *t = &tiles[i];
+    char slug[48], cand[64];
+    const char *alias;
+    t->localAsset[0] = 0;
+    t->iconUrl[0] = 0;
+    if (t->kind != DOM_KIND_INFO && t->kind != DOM_KIND_BTN) continue;
+
+    sanitizeIconSlug(t->icon, slug, sizeof slug);
+    if (!slug[0]) {
+      snprintf(t->localAsset, sizeof t->localAsset, "aj_house");
+      continue;
+    }
+    alias = resolveIconAssetAlias(slug);
+    if (alias && gfx_icone_existe(alias)) {
+      snprintf(t->localAsset, sizeof t->localAsset, "%s", alias);
+      continue;
+    }
+    snprintf(cand, sizeof cand, "aj_%s", slug);
+    if (gfx_icone_existe(cand)) {
+      snprintf(t->localAsset, sizeof t->localAsset, "%s", cand);
+      continue;
+    }
+    if (cleanBase[0]) {
+      snprintf(t->iconUrl, sizeof t->iconUrl, "%s/icon/%s.png", cleanBase, slug);
+    }
+    snprintf(t->localAsset, sizeof t->localAsset, "aj_house");
+  }
+}
+
 static void *workerThread(void *arg) {
   static const char *const HDRS[] = { "Cache-Control: no-store", NULL };
   DomReq *req = (DomReq *)arg;
@@ -255,6 +324,7 @@ static void *workerThread(void *arg) {
   rede_pedir(&p, &r);
   if (r.erro == REDE_OK && r.status >= 200 && r.status < 300 && r.corpo && r.n_corpo > 0) {
     parseBody(r.corpo, r.n_corpo, &cols, tiles, &nt);
+    resolveTileIcons(tiles, nt, req->baseUrl);
     ok = 1;
   } else if (r.erro == REDE_PRAZO) {
     snprintf(err, sizeof err, "%s", i18n("Tempo esgotado ao conectar à Domótica."));
@@ -320,6 +390,7 @@ static void dispatchRequest(int isPress, int btnId) {
 
   req = (DomReq *)calloc(1, sizeof *req);
   if (!req) return;
+  snprintf(req->baseUrl, sizeof req->baseUrl, "%s", base);
   if (isPress) snprintf(req->url, sizeof req->url, "%s/premi/%d", base, btnId);
   else snprintf(req->url, sizeof req->url, "%s/stato", base);
   req->isPress = isPress;
@@ -558,32 +629,33 @@ static void ponteiroTile(int i, int b) {
   if (i >= 0 && i < gNTiles && gTiles[i].kind == DOM_KIND_BTN) gFoco = i;
 }
 
-static const char *resolveIconAsset(const char *name) {
-  if (!name || !name[0]) return "aj_house";
-  if (!strcmp(name, "flame")) return "aj_flame";
-  if (!strcmp(name, "lightbulb")) return "aj_lightbulb";
-  if (!strcmp(name, "cinema")) return "aj_clapperboard";
-  if (!strcmp(name, "thermometer")) return "aj_thermometer";
-  if (!strcmp(name, "droplet")) return "aj_droplet";
-  if (!strcmp(name, "fan")) return "aj_fan";
-  if (!strcmp(name, "plug")) return "aj_plug";
-  if (!strcmp(name, "power")) return "aj_power";
-  if (!strcmp(name, "sparkles")) return "aj_sparkles";
-  if (!strcmp(name, "sun")) return "aj_sun-dim";
-  if (!strcmp(name, "moon")) return "aj_moon";
-  if (!strcmp(name, "cloud")) return "aj_cloud";
-  if (!strcmp(name, "cloud-sun")) return "aj_cloud-sun";
-  if (!strcmp(name, "cloud-rain")) return "aj_cloud-rain";
-  if (!strcmp(name, "cloud-lightning")) return "aj_cloud-lightning";
-  if (!strcmp(name, "snowflake")) return "aj_snowflake";
-  return "aj_house";
+static int hexNib(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+  if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+  return -1;
 }
 
-static void resolveIconColor(const char *name, int active, float *r, float *g, float *b) {
+static int parseHexColor(const char *s, float *r, float *g, float *b) {
+  int d[6], i;
+  if (!s || s[0] != '#' || strlen(s) != 7) return 0;
+  for (i = 0; i < 6; i++) {
+    d[i] = hexNib(s[i + 1]);
+    if (d[i] < 0) return 0;
+  }
+  *r = (float)((d[0] << 4) | d[1]) / 255.0f;
+  *g = (float)((d[2] << 4) | d[3]) / 255.0f;
+  *b = (float)((d[4] << 4) | d[5]) / 255.0f;
+  return 1;
+}
+
+static void resolveIconColor(const char *name, const char *hexOverride, int active,
+                             float *r, float *g, float *b) {
   if (!active) {
     *r = 0.50f; *g = 0.53f; *b = 0.58f;
     return;
   }
+  if (parseHexColor(hexOverride, r, g, b)) return;
   if (!strcmp(name, "flame")) { *r = 1.00f; *g = 0.42f; *b = 0.17f; return; }
   if (!strcmp(name, "lightbulb")) { *r = 0.98f; *g = 0.78f; *b = 0.22f; return; }
   if (!strcmp(name, "cinema")) { *r = 0.75f; *g = 0.52f; *b = 0.99f; return; }
@@ -676,7 +748,7 @@ void domotica_desenhar(Uint32 agora) {
     GfxRect card = { rx, ry, rw, rh };
     float raio = 20.0f / rh;
     float ir, ig, ib;
-    const char *icoAsset = resolveIconAsset(t->icon);
+    GfxRect icoRect;
     float f = (i < DOM_TILE_MAX) ? gAnimFoco[i] : 0.0f;
     int emFoco = (t->kind == DOM_KIND_BTN && i == gFoco);
 
@@ -723,8 +795,11 @@ void domotica_desenhar(Uint32 agora) {
       gfx_anel(card, raio, 1.0f, 1.0f, 1.0f, 1.0f, 0.07f);
     }
 
-    resolveIconColor(t->icon, t->active, &ir, &ig, &ib);
-    gfx_icone((GfxRect){ card.x + 20.0f, card.y + 18.0f, 32.0f, 32.0f }, icoAsset, ir, ig, ib, 1.0f);
+    resolveIconColor(t->icon, t->iconColor, t->active, &ir, &ig, &ib);
+    icoRect = (GfxRect){ card.x + 20.0f, card.y + 18.0f, 32.0f, 32.0f };
+    if (!t->iconUrl[0] || !gfx_icone_url(icoRect, t->iconUrl, ir, ig, ib, 1.0f)) {
+      gfx_icone(icoRect, t->localAsset[0] ? t->localAsset : "aj_house", ir, ig, ib, 1.0f);
+    }
 
     {
       TxtLinha lbl = txt_linha_corta(TXT_ILHA_SUB, t->label, 188, 192, 204, 255, card.w - 78.0f);

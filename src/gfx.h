@@ -417,7 +417,9 @@ void gfx_recorte(float x, float y, float w, float h);
 // pode atualizar somente a .so e conservar arte antiga sem esse arquivo.
 // Carga preguiçosa, uma textura de 128x128; gfx_encerrar devolve a textura.
 void gfx_icones_dir(const char *dirArte);
+int  gfx_icone_existe(const char *nome);
 void gfx_icone(GfxRect r, const char *nome, float cr, float cg, float cb, float ca);
+int  gfx_icone_url(GfxRect r, const char *url, float cr, float cg, float cb, float ca);
 void gfx_sem_recorte(void);
 
 int  gfx_snap_iniciar(int w, int h);

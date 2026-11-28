@@ -4765,10 +4765,42 @@ void gfx_icones_dir(const char *dirArte) {
   snprintf(dirIcones, sizeof dirIcones, "%s/icones", dirArte ? dirArte : ".");
 }
 
+static void gfxIconeDesenharTex(GfxRect r, GLuint t, float cr, float cg, float cb, float ca) {
+  if (!t || ca <= 0.0f || r.w <= 0.0f || r.h <= 0.0f) return;
+  gfx_tex_aspect_atual = 0.0f;   // o arquivo ja e quadrado
+  gfx_rect(r, t, GFX_MARCA, 0, 0, 0, 0.0f, cr, cg, cb, ca);
+}
+
+int gfx_icone_existe(const char *nome) {
+  char cam[600];
+  FILE *f;
+  if (!nome || !nome[0]) return 0;
+  if (!strcmp(nome, "aj_smartphone")) return 1;
+  if (!dirIcones[0]) return 0;
+  snprintf(cam, sizeof cam, "%s/%s.png", dirIcones, nome);
+  f = fopen(cam, "rb");
+  if (!f) return 0;
+  fclose(f);
+  return 1;
+}
+
+int gfx_icone_url(GfxRect r, const char *url, float cr, float cg, float cb, float ca) {
+  GLuint t;
+  if (!url || !url[0] || ca <= 0.0f || r.w <= 0.0f || r.h <= 0.0f) return 0;
+  t = tex_obter_larg(url, r.w);
+  if (!t) return 0;
+  gfxIconeDesenharTex(r, t, cr, cg, cb, ca);
+  return 1;
+}
+
 void gfx_icone(GfxRect r, const char *nome, float cr, float cg, float cb, float ca) {
   char cam[600];
   GLuint t;
   if (!nome || !nome[0] || ca <= 0.0f || r.w <= 0.0f || r.h <= 0.0f) return;
+  if (!strncmp(nome, "http://", 7) || !strncmp(nome, "https://", 8)) {
+    gfx_icone_url(r, nome, cr, cg, cb, ca);
+    return;
+  }
   if (!strcmp(nome, "aj_smartphone")) t = smartphoneObter();
   else {
     if (!dirIcones[0]) return;
@@ -4780,9 +4812,7 @@ void gfx_icone(GfxRect r, const char *nome, float cr, float cg, float cb, float 
     // arquivo, e o teto por uso e o que mantem o cache fora do vermelho.
     t = tex_obter_larg(cam, r.w);
   }
-  if (!t) return;
-  gfx_tex_aspect_atual = 0.0f;   // o arquivo ja e quadrado
-  gfx_rect(r, t, GFX_MARCA, 0, 0, 0, 0.0f, cr, cg, cb, ca);
+  gfxIconeDesenharTex(r, t, cr, cg, cb, ca);
 }
 
 void gfx_recorte(float x, float y, float w, float h) {
