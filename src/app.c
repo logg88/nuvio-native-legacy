@@ -4617,6 +4617,7 @@ void app_evento(const SDL_Event *e) {
     saiuPorEsquerda = (e->key.keysym.sym == SDLK_LEFT);
     saiuPorCima = (e->key.keysym.sym == SDLK_UP);
   }
+  if (domotica_notify_evento(e)) return;
   if (spotAtalho(e) && spotPode()) { spotAbrir(e->key.keysym.sym == SPOT_TECLA_VOZ); return; }
   if (player_aberto()) { player_evento(e); return; }
   // A BARRA LATERAL POR CIMA DA PAGINA DO TITULO (dono, 03/10: "pode abrir por
@@ -6899,6 +6900,7 @@ void app_atualizar(float dt, Uint32 agora) {
     home_trailer_topo_motivo(porque);
     home_trailer_passo(porque == NULL, dt, agora); }
   trailer_atualizar(agora);
+  domotica_notify_atualizar(agora);
   perfil_atualizar(dt, agora);
   spainel_atualizar(dt, agora);
   recomenda_atualizar(dt, agora);
@@ -7521,6 +7523,7 @@ void app_desenhar(Uint32 agora) {
   }
   CAMADA_SE(diagnostico_intro_aberto());
   if (!registro_aberto()) diagnostico_intro_desenhar(agora);
+  domotica_notify_desenhar(agora);
   // O MEDIDOR DE DESEMPENHO (Ajustes > Desempenho desta TV) nao e mais camada
   // propria: e conteudo da ilha do relogio (ilha.c, plrilha.c; desempenho.h).
   CAMADA_SE(registro_aberto());

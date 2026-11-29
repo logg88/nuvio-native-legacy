@@ -727,6 +727,9 @@ typedef enum {
   AJ_HERO_PASTA_DETALHES, // Device-local folder hero details, append-only; on by default.
   AJ_TRAILER_YT_PROXY,    // Local YouTube trailer proxy base URL for native TPK; append-only.
   AJ_DOMOTICA_URL,        // Local Domotica proxy base URL (jack-assistant); append-only.
+  AJ_DOMOTICA_INFO_S,     // Info notification banner duration in seconds (0 = off); append-only.
+  AJ_DOMOTICA_WARN_S,     // Warning notification banner duration in seconds (0 = off); append-only.
+  AJ_DOMOTICA_POS,        // Notification banner position (0..3); append-only.
   AJ_N
 } OpcaoId;
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -743,6 +746,7 @@ static const char *V_SELOS_PACOTE[] = { "Do Nuvio", "Pacote 1", "Pacote 2", "Pac
 // 1 = Desligado continua), entao o que ja foi gravado nao precisa migrar.
 static const char *V_EP_TAMANHO[] = { "Pequeno", "Médio", "Grande" };
 static const char *V_SELO_VISTO[] = { "Ícone", "Desligado", "Escrito" };
+static const char *V_DOMOTICA_POS[] = { "Alto centro", "Alto direita", "Alto esquerda", "Baixo centro" };
 // "Listas e guias por URL": so o TAMANHO importa (nenhuma + LTV_URLS_MAX); o texto
 // de cada valor vem de urlTextoValor.
 static const char *V_URL_LISTA[] = { "Nenhuma", "1", "2", "3", "4", "5", "6", "7", "8" };
@@ -1867,6 +1871,9 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Mostrar detalhes da pasta no destaque", V_LIGA, 2),
   ACAO("Proxy YouTube (trailers)"),
   ACAO("Proxy Domotica"),
+  NUM("Duração notificação info", 0, 60, 1, "s"),
+  NUM("Duração notificação warning", 0, 60, 1, "s"),
+  ESC("Posição das notificações", V_DOMOTICA_POS, 4),
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2202,6 +2209,9 @@ static const char *CHAVE[] = {
   "heroFolderDetailsLocal",
   "-trailerYtProxy",
   "-domoticaUrl",
+  "domoticaInfoSecLocal",
+  "domoticaWarnSecLocal",
+  "domoticaNotifyPosLocal",
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -3797,6 +3807,9 @@ static void domoticaDefinir(const char *s) {
   else dados_apagar("domotica-proxy.txt");
 }
 const char *ajustes_domotica_url(void) { return domoticaUrl; }
+int ajustes_domotica_info_s(void) { int v = valor[AJ_DOMOTICA_INFO_S]; return (v >= 0 && v <= 60) ? v : 10; }
+int ajustes_domotica_warn_s(void) { int v = valor[AJ_DOMOTICA_WARN_S]; return (v >= 0 && v <= 60) ? v : 10; }
+int ajustes_domotica_pos(void)    { int v = valor[AJ_DOMOTICA_POS]; return (v >= 0 && v < 4) ? v : 0; }
 int   ajustes_trailer_fonte(void)     { int v = valor[AJ_TRAILER_FONTE]; return (v >= 0 && v < nValores(AJ_TRAILER_FONTE)) ? v : 0; }
 int  ajustes_envio_auto(void)         { return lig(AJ_ENVIO_AUTO); }
 int  ajustes_menu_explorar(void)      { return lig(AJ_MENU_EXPLORAR); }
@@ -6147,6 +6160,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_TRAILER_AUDIO:  /* o web nao tem */
     case AJ_TRAILER_YT_PROXY: /* proxy local do .tpk */
     case AJ_DOMOTICA_URL:     /* proxy local da Domotica (jack-assistant) */
+    case AJ_DOMOTICA_INFO_S: case AJ_DOMOTICA_WARN_S: case AJ_DOMOTICA_POS:
     case AJ_TAMANHO_UI:     /* o tamanho e desta tela, e o web nao tem */
     case AJ_TAMANHO_AJUSTES:
     case AJ_ESCALA_TEXTO:   /* text/component scale is this screen's, the web has none */
@@ -7978,6 +7992,9 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_TRAILER_AUDIO: return "Idioma do áudio do trailer. Automático segue o idioma da interface; Original usa o idioma do título; ou escolha um idioma. Sem trailer nele, cai no inglês.";
     case AJ_TRAILER_YT_PROXY: return "Endereço do servidor local que converte trailers do YouTube em MP4 (ex.: http://192.168.1.5:8080). Quando configurado, libera trailers do YouTube no idioma escolhido. Vazio desliga.";
     case AJ_DOMOTICA_URL: return "Endereço do servidor jack-assistant na rede local (ex.: http://192.168.1.50:5000). Quando configurado, habilita a seção Domotica no menu lateral. Vazio desliga.";
+    case AJ_DOMOTICA_INFO_S: return "Tempo em segundos que os avisos de categoria info ficam visíveis na tela (0 desliga os avisos info).";
+    case AJ_DOMOTICA_WARN_S: return "Tempo em segundos que os avisos de categoria warning ficam visíveis na tela (0 desliga os avisos warning).";
+    case AJ_DOMOTICA_POS: return "Posição do banner de notificações da Domótica sobre filmes e menus.";
     case AJ_TRAILER_ASPECTO: return "Quanto o trailer é ampliado para encher a tela. Zoom cinema tira a tarja preta de um trailer de cinema; Original mostra o quadro inteiro, com tarja.";
     case AJ_TRAILER_FONTE:
       // O que cada TV toca (trailerfonte.c, existe): a ajuda nomeia a fonte que

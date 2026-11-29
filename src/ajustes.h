@@ -505,6 +505,9 @@ int   ajustes_trailer_qualidade(void); // teto em linhas (1080/720/480); 0 = a m
 const char *ajustes_trailer_audio(void);  // "" auto (idioma da UI), "~" original, ou codigo ISO
 const char *ajustes_trailer_yt_proxy(void); // URL base do proxy YouTube ("" = desligado)
 const char *ajustes_domotica_url(void);     // URL base do proxy Domotica ("" = desligado)
+int   ajustes_domotica_info_s(void);        // Duracao do banner info em segundos (0 = desligado)
+int   ajustes_domotica_warn_s(void);        // Duracao do banner warning em segundos (0 = desligado)
+int   ajustes_domotica_pos(void);           // 0 Alto centro, 1 Alto direita, 2 Alto esquerda, 3 Baixo centro
 int   ajustes_trailer_fonte(void);     // TRF_* de trailerfonte.h; 0 = automatico
 float ajustes_trailer_zoom(void);      // ampliacao do trailer (1.0 = quadro inteiro)
 void  ajustes_definir_envio_auto(int ligado);

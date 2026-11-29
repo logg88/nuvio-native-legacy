@@ -674,6 +674,264 @@ static void resolveIconColor(const char *name, const char *hexOverride, int acti
   *r = 0.86f; *g = 0.90f; *b = 0.96f;
 }
 
+/* ---------------- Overlay notifications (info / warning / critical) ---------------- */
+#define DOM_NOTIFY_Q_MAX    16
+#define DOM_NOTIFY_POLL_MS  2000u
+
+enum {
+  DOM_CAT_INFO = 0,
+  DOM_CAT_WARNING = 1,
+  DOM_CAT_CRITICAL = 2
+};
+
+typedef struct {
+  unsigned long id;
+  int           cat;
+  uint64_t      seq;
+  char          msg[240];
+} DomNotifyItem;
+
+static pthread_once_t gNotifyOnce = PTHREAD_ONCE_INIT;
+static SDL_mutex     *gNotifyMtx = NULL;
+static int            gNotifyInFlight = 0;
+static Uint32         gNotifyLastPollMs = 0;
+static uint64_t       gNotifySeq = 0;
+static DomNotifyItem  gNotifyQ[DOM_NOTIFY_Q_MAX];
+static int            gNotifyQCount = 0;
+static int            gNotifyActive = 0;
+static DomNotifyItem  gNotifyCurr;
+static Uint32         gNotifyShownAt = 0;
+
+static void notifyInitMtx(void) { gNotifyMtx = SDL_CreateMutex(); }
+static void notifyEnsureMtx(void) { pthread_once(&gNotifyOnce, notifyInitMtx); }
+
+static int parseNotifyCategory(const char *s) {
+  if (!s) return DOM_CAT_INFO;
+  if (eqNoCase(s, "critical")) return DOM_CAT_CRITICAL;
+  if (eqNoCase(s, "warning"))  return DOM_CAT_WARNING;
+  return DOM_CAT_INFO;
+}
+
+static void notifyEnqueueLocked(unsigned long id, int cat, const char *msg) {
+  int i, insertAt;
+  DomNotifyItem item;
+  if (!msg || !msg[0]) return;
+  if (cat == DOM_CAT_INFO && ajustes_domotica_info_s() <= 0) return;
+  if (cat == DOM_CAT_WARNING && ajustes_domotica_warn_s() <= 0) return;
+  for (i = 0; i < gNotifyQCount; i++) {
+    if (gNotifyQ[i].id == id) return;
+  }
+  if (gNotifyActive && gNotifyCurr.id == id) return;
+
+  memset(&item, 0, sizeof item);
+  item.id = id;
+  item.cat = cat;
+  item.seq = ++gNotifySeq;
+  snprintf(item.msg, sizeof item.msg, "%s", msg);
+
+  if (gNotifyQCount >= DOM_NOTIFY_Q_MAX) {
+    gNotifyQCount = DOM_NOTIFY_Q_MAX - 1;
+  }
+  /* Keep queue sorted: highest category first, then oldest seq first */
+  insertAt = gNotifyQCount;
+  for (i = 0; i < gNotifyQCount; i++) {
+    if (item.cat > gNotifyQ[i].cat ||
+        (item.cat == gNotifyQ[i].cat && item.seq < gNotifyQ[i].seq)) {
+      insertAt = i;
+      break;
+    }
+  }
+  for (i = gNotifyQCount; i > insertAt; i--) {
+    gNotifyQ[i] = gNotifyQ[i - 1];
+  }
+  gNotifyQ[insertAt] = item;
+  gNotifyQCount++;
+}
+
+static void *notifyPollThread(void *arg) {
+  char *url = (char *)arg;
+  char *body = rede_baixar(url, 3);
+  free(url);
+  if (body) {
+    char *line = body;
+    while (*line) {
+      char *nl = strpbrk(line, "\r\n");
+      char *f1, *f2;
+      if (nl) *nl = '\0';
+      f1 = strchr(line, '\t');
+      if (f1) {
+        *f1 = '\0';
+        f2 = strchr(f1 + 1, '\t');
+        if (f2) {
+          *f2 = '\0';
+          unsigned long id = strtoul(line, NULL, 10);
+          int cat = parseNotifyCategory(f1 + 1);
+          const char *msg = f2 + 1;
+          notifyEnsureMtx();
+          SDL_LockMutex(gNotifyMtx);
+          notifyEnqueueLocked(id, cat, msg);
+          SDL_UnlockMutex(gNotifyMtx);
+        }
+      }
+      if (!nl) break;
+      line = nl + 1;
+      while (*line == '\r' || *line == '\n') line++;
+    }
+    free(body);
+  }
+  notifyEnsureMtx();
+  SDL_LockMutex(gNotifyMtx);
+  gNotifyInFlight = 0;
+  SDL_UnlockMutex(gNotifyMtx);
+  return NULL;
+}
+
+void domotica_notify_atualizar(Uint32 agora) {
+  const char *base = ajustes_domotica_url();
+  if (!base || !base[0]) return;
+
+  notifyEnsureMtx();
+  SDL_LockMutex(gNotifyMtx);
+
+  if (gNotifyActive) {
+    if (gNotifyCurr.cat < DOM_CAT_CRITICAL) {
+      int durS = (gNotifyCurr.cat == DOM_CAT_WARNING)
+                     ? ajustes_domotica_warn_s()
+                     : ajustes_domotica_info_s();
+      if (durS <= 0 || (agora - gNotifyShownAt) >= (Uint32)durS * 1000u) {
+        gNotifyActive = 0;
+      } else if (gNotifyQCount > 0 && gNotifyQ[0].cat == DOM_CAT_CRITICAL) {
+        /* Critical preempts non-critical immediately */
+        gNotifyActive = 0;
+      }
+    }
+  }
+
+  if (!gNotifyActive && gNotifyQCount > 0) {
+    int i;
+    gNotifyCurr = gNotifyQ[0];
+    for (i = 1; i < gNotifyQCount; i++) gNotifyQ[i - 1] = gNotifyQ[i];
+    gNotifyQCount--;
+    gNotifyActive = 1;
+    gNotifyShownAt = agora;
+  }
+
+  if (!gNotifyInFlight && (agora - gNotifyLastPollMs) >= DOM_NOTIFY_POLL_MS) {
+    char *url = (char *)malloc(320);
+    if (url) {
+      pthread_t th;
+      snprintf(url, 320, "%s/nuvio/notify", base);
+      gNotifyInFlight = 1;
+      gNotifyLastPollMs = agora;
+      if (pthread_create(&th, NULL, notifyPollThread, url) == 0) {
+        pthread_detach(th);
+      } else {
+        gNotifyInFlight = 0;
+        free(url);
+      }
+    }
+  }
+
+  SDL_UnlockMutex(gNotifyMtx);
+}
+
+int domotica_notify_evento(const SDL_Event *e) {
+  int handled = 0;
+  if (!e || e->type != SDL_KEYDOWN) return 0;
+
+  notifyEnsureMtx();
+  SDL_LockMutex(gNotifyMtx);
+  if (gNotifyActive && gNotifyCurr.cat == DOM_CAT_CRITICAL) {
+    SDL_Keycode k = e->key.keysym.sym;
+    if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SELECT ||
+        k == SDLK_ESCAPE || k == SDLK_AC_BACK || k == SDLK_BACKSPACE) {
+      gNotifyActive = 0;
+      handled = 1;
+    }
+  }
+  SDL_UnlockMutex(gNotifyMtx);
+  return handled;
+}
+
+void domotica_notify_desenhar(Uint32 agora) {
+  DomNotifyItem item;
+  int active = 0;
+  float bgR, bgG, bgB, bdR, bdG, bdB;
+  const char *iconName;
+  float h = 68.0f, padX = 24.0f, iconSz = 30.0f;
+  float maxW = 1120.0f, minW = 360.0f;
+  float okBadgeW = 0.0f;
+  int msgW, pos;
+  float w, x, y;
+  GfxRect box;
+  TxtLinha lMsg;
+
+  (void)agora;
+  notifyEnsureMtx();
+  SDL_LockMutex(gNotifyMtx);
+  if (gNotifyActive) {
+    active = 1;
+    item = gNotifyCurr;
+  }
+  SDL_UnlockMutex(gNotifyMtx);
+  if (!active) return;
+
+  if (item.cat == DOM_CAT_CRITICAL) {
+    bgR = 0.36f; bgG = 0.06f; bgB = 0.08f;
+    bdR = 0.96f; bdG = 0.24f; bdB = 0.24f;
+    iconName = "aj_triangle-alert";
+    okBadgeW = 74.0f;
+  } else if (item.cat == DOM_CAT_WARNING) {
+    bgR = 0.28f; bgG = 0.19f; bgB = 0.05f;
+    bdR = 0.96f; bdG = 0.72f; bdB = 0.18f;
+    iconName = "aj_triangle-alert";
+  } else {
+    bgR = 0.08f; bgG = 0.13f; bgB = 0.22f;
+    bdR = 0.30f; bdG = 0.62f; bdB = 0.96f;
+    iconName = "aj_info";
+  }
+
+  msgW = txt_largura(TXT_AJ_INSP, item.msg);
+  w = padX * 2.0f + iconSz + 16.0f + (float)msgW + (okBadgeW > 0.0f ? okBadgeW + 18.0f : 0.0f);
+  if (w < minW) w = minW;
+  if (w > maxW) w = maxW;
+
+  pos = ajustes_domotica_pos();
+  if (pos == 1) {          /* Alto direita */
+    x = NV_TELA_W - 48.0f - w;
+    y = 44.0f;
+  } else if (pos == 2) {   /* Alto esquerda */
+    x = 48.0f;
+    y = 44.0f;
+  } else if (pos == 3) {   /* Basso centro */
+    x = (NV_TELA_W - w) * 0.5f;
+    y = NV_TELA_H - 44.0f - h;
+  } else {                 /* 0: Alto centro */
+    x = (NV_TELA_W - w) * 0.5f;
+    y = 44.0f;
+  }
+
+  box = (GfxRect){ x, y, w, h };
+  gfx_cor(box, 0.5f, bgR, bgG, bgB, 0.94f);
+  gfx_anel(box, 0.5f, 2.5f, bdR, bdG, bdB, 0.96f);
+  gfx_icone((GfxRect){ x + padX, y + (h - iconSz) * 0.5f, iconSz, iconSz },
+            iconName, bdR, bdG, bdB, 1.0f);
+
+  lMsg = txt_linha_corta(TXT_AJ_INSP, item.msg, 248, 249, 252, 255,
+                         w - padX * 2.0f - iconSz - 16.0f - (okBadgeW > 0.0f ? okBadgeW + 18.0f : 0.0f));
+  txt_desenhar_alpha(lMsg, x + padX + iconSz + 16.0f, y + (h - (float)lMsg.h) * 0.5f, 1.0f);
+
+  if (okBadgeW > 0.0f) {
+    GfxRect okPill = { x + w - padX - okBadgeW, y + (h - 36.0f) * 0.5f, okBadgeW, 36.0f };
+    TxtLinha lOk = txt_linha_corta(TXT_AJ_CHIP, "OK", 255, 255, 255, 255, okBadgeW - 10.0f);
+    gfx_cor(okPill, 0.5f, 0.92f, 0.22f, 0.22f, 0.95f);
+    txt_desenhar_alpha(lOk,
+                       okPill.x + (okPill.w - (float)lOk.w) * 0.5f,
+                       okPill.y + (okPill.h - (float)lOk.h) * 0.5f,
+                       1.0f);
+  }
+}
+
 void domotica_desenhar(Uint32 agora) {
   DomTile tiles[DOM_TILE_MAX];
   int nTiles, cols, hasData, inFlight, pressedId;

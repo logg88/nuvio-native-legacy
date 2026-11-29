@@ -355,3 +355,6 @@
   0, /* folder hero details: On (V_LIGA 0) */
   0, /* trailer YouTube proxy (string stored in trailer-yt-proxy.txt) */
   0, /* Domotica proxy (string stored in domotica-proxy.txt) */
+  10, /* Domotica info notification duration (seconds) */
+  10, /* Domotica warning notification duration (seconds) */
+  0, /* Domotica notification banner position (0 Alto centro) */
