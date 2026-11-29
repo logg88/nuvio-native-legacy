@@ -1165,7 +1165,7 @@ static void ajcCenaOpcao(int sec, int op) {
     case AJ_JF_LIGADO: case AJ_JF_SERVIDOR: case AJ_JF_ENTRAR: case AJ_JF_SAIR: case AJ_EM_SERVIDOR: case AJ_EM_ENTRAR:
     case AJ_EM_SAIR: case AJ_PX_ENTRAR: case AJ_PX_SERVIDOR: case AJ_PX_SAIR:
       ajcCenaServico(op, "aj_server"); return;
-    case AJ_DOMOTICA_URL: case AJ_DOMOTICA_INFO_S: case AJ_DOMOTICA_WARN_S: case AJ_DOMOTICA_POS:
+    case AJ_DOMOTICA_URL: case AJ_DOMOTICA_INFO_S: case AJ_DOMOTICA_WARN_S: case AJ_DOMOTICA_QUEST_S: case AJ_DOMOTICA_POS:
       ajcCenaServico(op, "aj_house"); return;
     case AJ_XTREAM_SERVIDOR: case AJ_XTREAM_USUARIO: case AJ_XTREAM_SENHA: case AJ_XTREAM_CONTA: case AJ_XTREAM_LIMPAR:
     case AJ_STALKER_PORTAL: case AJ_STALKER_MAC: case AJ_STALKER_LIMPAR:

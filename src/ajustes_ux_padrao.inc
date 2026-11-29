@@ -358,3 +358,4 @@
   10, /* Domotica info notification duration (seconds) */
   10, /* Domotica warning notification duration (seconds) */
   0, /* Domotica notification banner position (0 Alto centro) */
+  30, /* Domotica question notification duration (seconds, 0 = no timeout) */
