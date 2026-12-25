@@ -731,6 +731,7 @@ typedef enum {
   AJ_DOMOTICA_WARN_S,     // Warning notification banner duration in seconds (0 = off); append-only.
   AJ_DOMOTICA_POS,        // Notification banner position (0..3); append-only.
   AJ_DOMOTICA_QUEST_S,    // Question notification banner timeout in seconds (0 = no timeout); append-only.
+  AJ_DOMOTICA_TEXTO,      // Notification banner text size (0..3); append-only.
   AJ_N
 } OpcaoId;
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -748,6 +749,7 @@ static const char *V_SELOS_PACOTE[] = { "Do Nuvio", "Pacote 1", "Pacote 2", "Pac
 static const char *V_EP_TAMANHO[] = { "Pequeno", "Médio", "Grande" };
 static const char *V_SELO_VISTO[] = { "Ícone", "Desligado", "Escrito" };
 static const char *V_DOMOTICA_POS[] = { "In alto al centro", "In alto a destra", "In alto a sinistra", "In basso al centro" };
+static const char *V_DOMOTICA_TEXTO[] = { "Piccolo", "Normale", "Grande", "Molto grande" };
 // "Listas e guias por URL": so o TAMANHO importa (nenhuma + LTV_URLS_MAX); o texto
 // de cada valor vem de urlTextoValor.
 static const char *V_URL_LISTA[] = { "Nenhuma", "1", "2", "3", "4", "5", "6", "7", "8" };
@@ -1876,6 +1878,7 @@ static const Opcao OPCOES[AJ_N] = {
   NUM("Durata notifica warning", 0, 60, 1, "s"),
   ESC("Posizione notifiche", V_DOMOTICA_POS, 4),
   NUM("Durata domanda (question)", 0, 60, 1, "s"),
+  ESC("Dimensione testo notifiche", V_DOMOTICA_TEXTO, 4),
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2215,6 +2218,7 @@ static const char *CHAVE[] = {
   "domoticaWarnSecLocal",
   "domoticaNotifyPosLocal",
   "domoticaQuestSecLocal",
+  "domoticaNotifyTextLocal",
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -3814,6 +3818,7 @@ int ajustes_domotica_info_s(void)  { int v = valor[AJ_DOMOTICA_INFO_S]; return (
 int ajustes_domotica_warn_s(void)  { int v = valor[AJ_DOMOTICA_WARN_S]; return (v >= 0 && v <= 60) ? v : 10; }
 int ajustes_domotica_quest_s(void) { int v = valor[AJ_DOMOTICA_QUEST_S]; return (v >= 0 && v <= 60) ? v : 30; }
 int ajustes_domotica_pos(void)     { int v = valor[AJ_DOMOTICA_POS]; return (v >= 0 && v < 4) ? v : 0; }
+int ajustes_domotica_texto(void)   { int v = valor[AJ_DOMOTICA_TEXTO]; return (v >= 0 && v < 4) ? v : 1; }
 int   ajustes_trailer_fonte(void)     { int v = valor[AJ_TRAILER_FONTE]; return (v >= 0 && v < nValores(AJ_TRAILER_FONTE)) ? v : 0; }
 int  ajustes_envio_auto(void)         { return lig(AJ_ENVIO_AUTO); }
 int  ajustes_menu_explorar(void)      { return lig(AJ_MENU_EXPLORAR); }
@@ -6164,7 +6169,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_TRAILER_AUDIO:  /* o web nao tem */
     case AJ_TRAILER_YT_PROXY: /* proxy local do .tpk */
     case AJ_DOMOTICA_URL:     /* proxy local da Domotica (jack-assistant) */
-    case AJ_DOMOTICA_INFO_S: case AJ_DOMOTICA_WARN_S: case AJ_DOMOTICA_QUEST_S: case AJ_DOMOTICA_POS:
+    case AJ_DOMOTICA_INFO_S: case AJ_DOMOTICA_WARN_S: case AJ_DOMOTICA_QUEST_S: case AJ_DOMOTICA_POS: case AJ_DOMOTICA_TEXTO:
     case AJ_TAMANHO_UI:     /* o tamanho e desta tela, e o web nao tem */
     case AJ_TAMANHO_AJUSTES:
     case AJ_ESCALA_TEXTO:   /* text/component scale is this screen's, the web has none */
@@ -8000,6 +8005,7 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_DOMOTICA_WARN_S: return "Tempo in secondi in cui gli avvisi warning restano visibili sullo schermo (0 disattiva gli avvisi warning).";
     case AJ_DOMOTICA_QUEST_S: return "Tempo in secondi in cui le domande (question) restano visibili in attesa di risposta (0 non scade mai).";
     case AJ_DOMOTICA_POS: return "Posizione del banner delle notifiche Domotica sopra film e menu.";
+    case AJ_DOMOTICA_TEXTO: return "Dimensione del testo delle notifiche Domotica. È indipendente dalla dimensione del testo e dell'interfaccia dell'app; il banner si adatta e i messaggi lunghi vanno su due righe.";
     case AJ_TRAILER_ASPECTO: return "Quanto o trailer é ampliado para encher a tela. Zoom cinema tira a tarja preta de um trailer de cinema; Original mostra o quadro inteiro, com tarja.";
     case AJ_TRAILER_FONTE:
       // O que cada TV toca (trailerfonte.c, existe): a ajuda nomeia a fonte que

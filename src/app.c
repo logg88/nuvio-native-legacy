@@ -878,6 +878,7 @@ const char *app_tela_nome(void) {
   if (stream_folha_aberta()) return "fontes";
   if (episodios_aberto()) return "episodios";
   if (faixas_aberta()) return "faixas";
+  if (domotica_painel_aberto()) return "domotica-player";
   if (spainel_aberto()) return "salvos";
   if (menu_aberto()) return "menu";
   if (tela == TELA_HOME && detail_aberto()) return "detalhe";
@@ -4032,7 +4033,7 @@ int app_na_home(void) {
 // Mac nao vale com um campo de texto ativo (e a letra, nao a AZUL).
 static int azulPodeAbrirSalvos(const SDL_Event *e) {
   if (player_aberto() || player_mini_ativo() || menu_aberto() || ctx_aberto() ||
-      faixas_aberta() || episodios_aberto() || stream_folha_aberta() ||
+      faixas_aberta() || episodios_aberto() || stream_folha_aberta() || domotica_painel_aberto() ||
       guia_overlay_aberta() || pessoas_aberto() || recomenda_aberta() || recenviar_aberto())
     return 0;
   // So no teclado de verdade (Mac/desktop). No Android a AZUL, o CH+ e o
@@ -4116,7 +4117,7 @@ static int relogioFocoPermitido(void) {
       registro_aberto() || registro_envio_aberto() || estatvivo_aberto() ||
       spot_aberto() || teclado_aberto() || celb_aberto() || avisos_aberto() ||
       ctx_aberto() || faixas_aberta() || episodios_aberto() ||
-      stream_folha_aberta() || guia_overlay_aberta() || relogioCamadaAberta()) return 0;
+      stream_folha_aberta() || domotica_painel_aberto() || guia_overlay_aberta() || relogioCamadaAberta()) return 0;
   if (detail_aberto()) return detail_relogio_navegavel();
   if (tela == TELA_AJUSTES) return ajustes_relogio_navegavel();
   if (tela == TELA_BUSCA) return busca_relogio_navegavel();
@@ -4328,6 +4329,7 @@ void app_evento(const SDL_Event *e) {
   // "Pular abertura"), so o painel ABERTO come o teclado: o CIMA que o
   // focaria fica de quem esta na frente (a folha mora mais abaixo nesta fila).
   if (estatvivo_evento(e, faixas_aberta() || episodios_aberto() || stream_folha_aberta() ||
+                        domotica_painel_aberto() ||
                         guia_overlay_aberta() || avisos_aberto() || player_cima_dele())) return;
   // O MODAL DA ILHA (ilha.h) e uma camada: aberto, come o teclado todo.
   if (ilha_evento(e)) return;
@@ -4567,6 +4569,12 @@ void app_evento(const SDL_Event *e) {
   if (faixas_aberta()) { faixas_evento(e); return; }
   if (episodios_aberto()) { episodios_evento(e); return; }
   if (stream_folha_aberta()) { stream_folha_evento(e); return; }
+  // Domotica panel over the player. A question/critical banner is newer and is
+  // drawn on top of it, so it answers first.
+  if (domotica_painel_aberto()) {
+    if (!domotica_notify_evento(e)) domotica_painel_evento(e);
+    return;
+  }
   // O OVERLAY DO GUIA fica acima do player: aberto, ele e quem recebe o D-pad
   // (e o KEYUP do OK longo que marca favorito — por isso esta guarda vem antes
   // do player e nao dentro do switch de telas).
@@ -4842,7 +4850,7 @@ static const char *homeTrailerBloqueio(void) {
       novcartao_aberto() || dicascontrole_ocupado()) return "whats-new";
   if (atualizacao_aberta() || agendaviso_aberto()) return "update-notice";
   if (recomenda_aberta() || recenviar_aberto() || pessoas_aberto()) return "recommend";
-  if (faixas_aberta() || episodios_aberto() || stream_folha_aberta()) return "sheet";
+  if (faixas_aberta() || episodios_aberto() || stream_folha_aberta() || domotica_painel_aberto()) return "sheet";
   if (guia_overlay_aberta()) return "guide";
   if (registro_aberto()) return "log";
   return NULL;
@@ -6724,6 +6732,7 @@ void app_atualizar(float dt, Uint32 agora) {
   { int q = player_pediu_faixas();
     if (q) faixas_abrir_em(q == 2 ? 1 : 0); }
   if (!player_retido()) faixas_atualizar(dt, agora);
+  domotica_painel_atualizar(dt, agora);
   atualizarFolha(dt, agora);
   // FOLHA FECHADA SEM ESCOLHER, com o player esperando por ela. Voltar na
   // folha e "desisti", nao "tente sozinho": abrir a fonte que a pessoa acabou
@@ -7156,6 +7165,8 @@ static void desenharTelas(Uint32 agora) {
   stream_folha_desenhar(agora);
   CAMADA_SE(faixas_aberta());
   faixas_desenhar(agora);
+  CAMADA_SE(domotica_painel_aberto());
+  domotica_painel_desenhar();
   // A ILHA DO RELOGIO DENTRO DO PLAYER (plrilha.h), por cima de todas as
   // camadas dele: a pilula da hora, os avisos e o que nasce dela (Audio,
   // Legendas, estilo, carregando, erro) — e a folha de Fontes, que cresce
@@ -7202,7 +7213,7 @@ int app_home_recebe_teclas(void) {
       !central_aberta() && !ilha_modal_aberto() && !celb_aberto() && !spot_aberto() &&
       !registro_aberto() && !registro_envio_aberto() && !estatvivo_aberto() &&
       !avisos_aberto() && !teclado_aberto() && !texto_sistema_aberto() &&
-      !faixas_aberta() && !episodios_aberto() && !stream_folha_aberta() &&
+      !faixas_aberta() && !episodios_aberto() && !stream_folha_aberta() && !domotica_painel_aberto() &&
       !guia_overlay_aberta();
 }
 
@@ -7226,7 +7237,7 @@ static int relogioCabe(void) {
   // O MENU ABERTO NAO ESCONDE MAIS O RELOGIO (Glass UI, mockup "ilha" tela 1):
   // a ilha do menu nasce logo abaixo da do relogio, na mesma margem
   // (ilha_posicionar), e as duas formam a coluna da esquerda.
-  if (ctx_aberto() || stream_folha_aberta() || faixas_aberta() || episodios_aberto()) return 0;
+  if (ctx_aberto() || stream_folha_aberta() || faixas_aberta() || episodios_aberto() || domotica_painel_aberto()) return 0;
   if (relogioCamadaAberta()) return 0;
   return 1;
 }
@@ -7236,7 +7247,7 @@ static int playerToquePermitido(void) {
   if (!app_central_pode() || menu_aberto() || spainel_aberto() ||
       central_aberta() || ilha_modal_aberto() || celb_aberto() || ctx_aberto() ||
       recenviar_aberto() || pessoas_aberto() || stream_folha_aberta() ||
-      faixas_aberta() || episodios_aberto() || guia_overlay_aberta() || avisos_aberto() ||
+      faixas_aberta() || episodios_aberto() || domotica_painel_aberto() || guia_overlay_aberta() || avisos_aberto() ||
       relogioCamadaAberta()) return 0;
   if (tela == TELA_DIAGNOSTICO && diagnostico_apresentacao_aberta()) return 0;
   if (tela == TELA_AJUSTES && !ajustes_relogio_cabe()) return 0;

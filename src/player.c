@@ -95,6 +95,7 @@ extern int trakt_scrobble_alvo(int, const TraktScrobbleAlvo *, double, double,
 #include "parental.h"
 #include "plrguia.h"
 #include "episodios.h"
+#include "domotica.h"
 #include "streams.h"
 #include "addons.h"
 #include "duracaook.h"
@@ -234,7 +235,7 @@ extern int trakt_scrobble_alvo(int, const TraktScrobbleAlvo *, double, double,
 // IDs estaveis: a ordem visual e de navegacao vem de transporteAcoes.
 // Na serie, Anterior/Proximo ficam ao lado do Play; o restante conserva a ordem.
 enum { PLR_PLAY, PLR_CC, PLR_AUDIO, PLR_ASPECTO,
-       PLR_FONTES, PLR_EPISODIOS, PLR_PROXIMO, PLR_REINICIAR, PLR_NESTE, PLR_NBTNS };
+       PLR_FONTES, PLR_EPISODIOS, PLR_PROXIMO, PLR_REINICIAR, PLR_NESTE, PLR_DOMOTICA, PLR_NBTNS };
 
 // Avanco em curso: enquanto vale, posSeg e do DONO e nao do pipeline.
 static int    scrubbing, scrubPassos, scrubTocava, scrubDir, scrubToque;
@@ -3366,6 +3367,7 @@ static int transporteAcoes(PlrAcao a[PLR_NBTNS]) {
   a[n++] = (PlrAcao){PLR_FONTES, 1};
   if (temUltimoBotao()) a[n++] = (PlrAcao){PLR_EPISODIOS, 1};
   if (serie) a[n++] = (PlrAcao){PLR_NESTE, 1};
+  if (ajustes_domotica_url()[0]) a[n++] = (PlrAcao){PLR_DOMOTICA, 1};
   return n;
 }
 static int transporteHabilitado(int id) {
@@ -4225,6 +4227,7 @@ static int ativarBotao(int i, int repetiu) {
     case PLR_AUDIO: pedFaixas = 1; break;
     case PLR_FONTES: pedFontes = 1; break;
     case PLR_NESTE: nesteAberto = 1; nesteT = epT; nesteE = epE; break;
+    case PLR_DOMOTICA: if (repetiu) return 0; domotica_painel_abrir(); break;
     case PLR_EPISODIOS:
       if (ehCanal()) pedGuia = 1;
       else if (epE > 0) episodios_abrir(idxAtual(), epT, epE);
@@ -5020,7 +5023,7 @@ void player_atualizar(float dt, Uint32 agora) {
   if (!ehCanal() && comVideo && tocando && video_ativo() && video_pronto() && !partesAtiva() &&
       retomadaAplicada && !scrubbing && !retomandoSalto && duracaoReal &&
       !saindo && !erroFonte && !esperandoFonte && !pedFontes && !pedFaixas &&
-      !stream_folha_aberta() && !faixas_aberta() && !episodios_aberto() &&
+      !stream_folha_aberta() && !faixas_aberta() && !episodios_aberto() && !domotica_painel_aberto() &&
       !episodios_menu_aberto_qualquer() && !pausao_visivel() &&
       !video_bufferando_ms() && !creditosAuto.buscaPendente) {
     double fimT = 0.0; int tipoT = 0;
@@ -5098,7 +5101,7 @@ void player_atualizar(float dt, Uint32 agora) {
   { Uint32 mov = ponteiro_last_motion();
     if (mov && (Sint32)(mov - ultimoInput) > 0) { ultimoInput = mov; pausao_activity(); } }
   if (visivel && tocando && !player_carregando() && !episodios_aberto() &&
-      !stream_folha_aberta() && !faixas_aberta() && agora - ultimoInput > PLR_ESCONDE_MS
+      !stream_folha_aberta() && !faixas_aberta() && !domotica_painel_aberto() && agora - ultimoInput > PLR_ESCONDE_MS
 #ifdef NV_TPK
       && !vooAtivo   // the bar stays while the TV is still seeking
 #endif
@@ -5131,7 +5134,7 @@ void player_atualizar(float dt, Uint32 agora) {
                    // "comeca pausado" do Dolby Vision em MKV (video_iniciando).
                    !video_iniciando() && !dvtela_visivel() &&
                    !episodios_aberto() && !stream_folha_aberta() &&
-                   !faixas_aberta() && !player_janela_proximo(0) && !posplay_visivel();
+                   !faixas_aberta() && !domotica_painel_aberto() && !player_janela_proximo(0) && !posplay_visivel();
     pausao_atualizar(dt, agora, podeSubir,
                    idxAtual(), item() ? item()->imdb : "", epT, epE, linhaEp,
                    podeSubir && ajustes_pausa_overlay() ? sinopseEpisodioAtual() : "");
@@ -5345,6 +5348,7 @@ static const char *iconeBotao(int i) {
     case PLR_PROXIMO:   return "pl_chevron-right";
     case PLR_REINICIAR: return "pl_rotate-ccw";
     case PLR_NESTE:     return "pl_users";
+    case PLR_DOMOTICA:  return "aj_house";
     default:            return epE > 0 ? "pl_list-video" : "pl_film";
   }
 }
@@ -5358,6 +5362,7 @@ static const char *rotuloBotao(int i) {
     case PLR_PROXIMO:   return "Próximo episódio";
     case PLR_REINICIAR: return "Assistir do começo";
     case PLR_NESTE:     return "Neste episódio";
+    case PLR_DOMOTICA:  return "Dom\xc3\xb3tica";
     default:            return ehCanal() ? "Guia" : epE > 0 ? "Epis\xc3\xb3""dios" : "Relacionados";
   }
 }
@@ -6064,7 +6069,7 @@ static float erroLargura(void) {
 static int avToquePode(int erro) {
   return telefoneui_ativo() && aberto && !mini && !saindo && ehCanal() &&
          erroFonte == erro && modalToquePode() && !stream_folha_aberta() &&
-         !faixas_aberta() && !episodios_aberto() && !zapEst.pend &&
+         !faixas_aberta() && !episodios_aberto() && !domotica_painel_aberto() && !zapEst.pend &&
          (erro || anim * entrada > .99f);
 }
 static void avToqueAcao(int acao, int erro, int quadro) {
@@ -6096,7 +6101,7 @@ static void avToquePreparar(int erro) {
 #ifdef NV_TOUCH_UI
 static int erroToquePode(void) {
   return telefoneui_ativo() && aberto && !mini && !saindo && erroFonte && !ehCanal() &&
-         modalToquePode() && !stream_folha_aberta() && !faixas_aberta() && !episodios_aberto();
+         modalToquePode() && !stream_folha_aberta() && !faixas_aberta() && !episodios_aberto() && !domotica_painel_aberto();
 }
 static void erroToqueAcao(int i, int b) {
   (void)b;

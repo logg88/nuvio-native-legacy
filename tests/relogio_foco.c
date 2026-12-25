@@ -28,7 +28,7 @@ typedef struct { float x,y,w,h; } GfxRect;
  X(player_aberto) X(player_mini_ativo) X(menu_aberto) X(spainel_aberto) \
  X(central_aberta) X(ilha_modal_aberto) X(registro_aberto) X(registro_envio_aberto) \
  X(estatvivo_aberto) X(spot_aberto) X(teclado_aberto) X(celb_aberto) X(avisos_aberto) \
- X(ctx_aberto) X(faixas_aberta) X(episodios_aberto) X(stream_folha_aberta) \
+ X(ctx_aberto) X(faixas_aberta) X(episodios_aberto) X(stream_folha_aberta) X(domotica_painel_aberto) \
  X(guia_overlay_aberta) X(detail_aberto) X(detail_relogio_navegavel) \
  X(ajustes_relogio_navegavel) X(busca_relogio_navegavel) X(agendaui_menu_aberto) \
  X(vertudo_aberta) X(ajustes_relogio_cabe) X(detail_relogio_oculto) \

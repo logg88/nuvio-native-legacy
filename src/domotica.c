@@ -10,6 +10,10 @@
 #include "ilha.h"
 #include "ponteiro.h"
 #include "idioma.h"
+#include "dompainel.h"
+#include "escala.h"
+#include "plrilha.h"
+#include "player.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -554,10 +558,19 @@ void domotica_evento(const SDL_Event *e) {
   }
 }
 
+// Refresh every DOM_REFRESH_MS while the screen or the player panel is up.
+static void pollStep(Uint32 agora) {
+  int due;
+  SDL_LockMutex(mtx());
+  due = !gInFlight && (gNeedInitial ||
+        (gLastDoneMs != 0 && (Uint32)(agora - gLastDoneMs) >= DOM_REFRESH_MS));
+  SDL_UnlockMutex(mtx());
+  if (due) dispatchRequest(0, -1);
+}
+
 void domotica_atualizar(float dt, Uint32 agora) {
-  int nTiles = 0, inFlight = 0, needInit = 0, errToast = 0;
+  int nTiles = 0, errToast = 0;
   char errCopy[160] = "";
-  Uint32 lastDone = 0;
   DomTile focoTile;
   int hasFoco = 0;
   int i;
@@ -567,9 +580,6 @@ void domotica_atualizar(float dt, Uint32 agora) {
 
   SDL_LockMutex(mtx());
   nTiles = gNTiles;
-  inFlight = gInFlight;
-  needInit = gNeedInitial;
-  lastDone = gLastDoneMs;
   if (gPendingErrToast) {
     errToast = 1;
     gPendingErrToast = 0;
@@ -589,11 +599,7 @@ void domotica_atualizar(float dt, Uint32 agora) {
     ilha_avisar("domotica", ILHA_ERRO, "aj_house", errCopy, 4000u, 0);
   }
 
-  if (!inFlight) {
-    if (needInit || (lastDone != 0 && (Uint32)(agora - lastDone) >= DOM_REFRESH_MS)) {
-      dispatchRequest(0, -1);
-    }
-  }
+  pollStep(agora);
 
   for (i = 0; i < nTiles && i < DOM_TILE_MAX; i++) {
     gAnimFoco[i] = anim_mola(gAnimFoco[i], i == gFoco ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
@@ -970,10 +976,19 @@ void domotica_notify_desenhar(Uint32 agora) {
   int active = 0, questSel = 0;
   float bgR, bgG, bgB, bdR, bdG, bdB;
   const char *iconName;
-  float h = 68.0f, padX = 24.0f, iconSz = 30.0f;
-  float maxW = 1120.0f, minW = 360.0f;
-  float actionsW = 0.0f;
-  int msgW, pos;
+  // Own text size (Ajustes > Domotica), independent from the interface and text
+  // scales: this overlay is drawn on the real 1920x1080 layout. The whole banner
+  // grows with it (k = 1 keeps the original 33 px look).
+  static const TxtEstilo MSG[4]  = { TXT_G26B, TXT_AJ_INSP, TXT_V2_INSP, TXT_G52B };
+  static const TxtEstilo CHIP[4] = { TXT_AJ_CHIP, TXT_AJ_CHIP, TXT_ILHA_NOME, TXT_G30B };
+  static const float CORPO[4] = { 26.0f, 33.0f, 42.0f, 52.0f };
+  int tam = ajustes_domotica_texto();
+  float k = CORPO[tam] / 33.0f;
+  float h1 = 68.0f * k, h = h1, padX = 24.0f * k, iconSz = 30.0f * k, sepX = 16.0f * k;
+  float pillH = 38.0f * k, leading = CORPO[tam] * 1.24f;
+  float maxW = 1120.0f * k, minW = 360.0f * k;
+  float actionsW = 0.0f, chrome, availMsg;
+  int msgW, pos, duas;
   float w, x, y;
   GfxRect box;
   TxtLinha lMsg;
@@ -993,12 +1008,12 @@ void domotica_notify_desenhar(Uint32 agora) {
     bgR = 0.36f; bgG = 0.06f; bgB = 0.08f;
     bdR = 0.96f; bdG = 0.24f; bdB = 0.24f;
     iconName = "aj_triangle-alert";
-    actionsW = 74.0f;
+    actionsW = 74.0f * k;
   } else if (item.cat == DOM_CAT_QUESTION) {
     bgR = 0.07f; bgG = 0.14f; bgB = 0.22f;
     bdR = 0.24f; bdG = 0.78f; bdB = 0.92f;
     iconName = "aj_info";
-    actionsW = 152.0f;
+    actionsW = 152.0f * k;
   } else if (item.cat == DOM_CAT_WARNING) {
     bgR = 0.28f; bgG = 0.19f; bgB = 0.05f;
     bdR = 0.96f; bdG = 0.72f; bdB = 0.18f;
@@ -1009,10 +1024,15 @@ void domotica_notify_desenhar(Uint32 agora) {
     iconName = "aj_info";
   }
 
-  msgW = txt_largura(TXT_AJ_INSP, item.msg);
-  w = padX * 2.0f + iconSz + 16.0f + (float)msgW + (actionsW > 0.0f ? actionsW + 18.0f : 0.0f);
+  if (maxW > NV_TELA_W - 96.0f) maxW = NV_TELA_W - 96.0f;
+  msgW = txt_largura(MSG[tam], item.msg);
+  chrome = padX * 2.0f + iconSz + sepX + (actionsW > 0.0f ? actionsW + 18.0f * k : 0.0f);
+  w = chrome + (float)msgW + 2.0f;
+  duas = w > maxW;          /* long message: wraps to two lines instead of being cut */
+  if (duas) h += leading;
   if (w < minW) w = minW;
   if (w > maxW) w = maxW;
+  availMsg = w - chrome;
 
   pos = ajustes_domotica_pos();
   if (pos == 1) {          /* Alto direita */
@@ -1030,18 +1050,23 @@ void domotica_notify_desenhar(Uint32 agora) {
   }
 
   box = (GfxRect){ x, y, w, h };
-  gfx_cor(box, 0.5f, bgR, bgG, bgB, 0.94f);
-  gfx_anel(box, 0.5f, 2.5f, bdR, bdG, bdB, 0.96f);
+  gfx_cor(box, h1 * 0.5f / h, bgR, bgG, bgB, 0.94f);
+  gfx_anel(box, h1 * 0.5f / h, 2.5f, bdR, bdG, bdB, 0.96f);
   gfx_icone((GfxRect){ x + padX, y + (h - iconSz) * 0.5f, iconSz, iconSz },
             iconName, bdR, bdG, bdB, 1.0f);
 
-  lMsg = txt_linha_corta(TXT_AJ_INSP, item.msg, 248, 249, 252, 255,
-                         w - padX * 2.0f - iconSz - 16.0f - (actionsW > 0.0f ? actionsW + 18.0f : 0.0f));
-  txt_desenhar_alpha(lMsg, x + padX + iconSz + 16.0f, y + (h - (float)lMsg.h) * 0.5f, 1.0f);
+  if (duas) {
+    float bh = txt_bloco_corta(MSG[tam], item.msg, 248, 249, 252, 0.0f, 0.0f, availMsg, leading, 0.0f, 2);
+    txt_bloco_corta(MSG[tam], item.msg, 248, 249, 252, x + padX + iconSz + sepX,
+                    y + (h - bh) * 0.5f, availMsg, leading, 1.0f, 2);
+  } else {
+    lMsg = txt_linha_corta(MSG[tam], item.msg, 248, 249, 252, 255, availMsg);
+    txt_desenhar_alpha(lMsg, x + padX + iconSz + sepX, y + (h - (float)lMsg.h) * 0.5f, 1.0f);
+  }
 
   if (item.cat == DOM_CAT_CRITICAL) {
-    GfxRect okPill = { x + w - padX - actionsW, y + (h - 38.0f) * 0.5f, actionsW, 38.0f };
-    TxtLinha lOk = txt_linha_corta(TXT_AJ_CHIP, "OK", 255, 255, 255, 255, actionsW - 10.0f);
+    GfxRect okPill = { x + w - padX - actionsW, y + (h - pillH) * 0.5f, actionsW, pillH };
+    TxtLinha lOk = txt_linha_corta(CHIP[tam], "OK", 255, 255, 255, 255, actionsW - 10.0f);
     gfx_cor(okPill, 0.5f, 0.92f, 0.22f, 0.22f, 0.96f);
     gfx_anel(okPill, 0.5f, 2.0f, 1.0f, 1.0f, 1.0f, 0.92f);
     txt_desenhar_alpha(lOk,
@@ -1049,15 +1074,15 @@ void domotica_notify_desenhar(Uint32 agora) {
                        okPill.y + (okPill.h - (float)lOk.h) * 0.5f,
                        1.0f);
   } else if (item.cat == DOM_CAT_QUESTION) {
-    float btnW = 70.0f, gap = 12.0f;
+    float btnW = 70.0f * k, gap = 12.0f * k;
     float bx = x + w - padX - (btnW * 2.0f + gap);
-    float by = y + (h - 38.0f) * 0.5f;
-    GfxRect yesPill = { bx, by, btnW, 38.0f };
-    GfxRect noPill  = { bx + btnW + gap, by, btnW, 38.0f };
+    float by = y + (h - pillH) * 0.5f;
+    GfxRect yesPill = { bx, by, btnW, pillH };
+    GfxRect noPill  = { bx + btnW + gap, by, btnW, pillH };
     int yesSel = (questSel == 1);
-    TxtLinha lYes = txt_linha_corta(TXT_AJ_CHIP, "Sì",
+    TxtLinha lYes = txt_linha_corta(CHIP[tam], "Sì",
                                     yesSel ? 255 : 195, yesSel ? 255 : 205, yesSel ? 255 : 218, 255, btnW - 10.0f);
-    TxtLinha lNo  = txt_linha_corta(TXT_AJ_CHIP, "No",
+    TxtLinha lNo  = txt_linha_corta(CHIP[tam], "No",
                                     !yesSel ? 255 : 195, !yesSel ? 255 : 205, !yesSel ? 255 : 218, 255, btnW - 10.0f);
 
     gfx_cor(yesPill, 0.5f, yesSel ? 0.16f : 0.14f, yesSel ? 0.66f : 0.22f, yesSel ? 0.42f : 0.30f, yesSel ? 0.98f : 0.72f);
@@ -1076,6 +1101,91 @@ void domotica_notify_desenhar(Uint32 agora) {
   }
 }
 
+// One INFO/BTN card, shared by the full screen and the player panel (`painel`).
+static void drawCard(const DomTile *t, GfxRect card, int emFoco, float f,
+                     int busyBtn, int painel, float a) {
+  float raio = 20.0f / card.h;
+  float ar, ag, ab, ir, ig, ib;
+  int vidro = ajustes_vidro();
+  GfxRect icoRect;
+  ajustes_acento(&ar, &ag, &ab);
+
+  if (painel) {
+    // Island material behind: buttons are filled, read-only values only outlined.
+    if (t->kind == DOM_KIND_BTN) gfx_cor(card, raio, 1.0f, 1.0f, 1.0f, (0.09f + 0.09f * f) * a);
+  } else if (vidro) {
+    gfx_vidro_chip(card, raio, emFoco ? 0.16f : 0.08f, 1.0f);
+    if (f > 0.01f) gfx_cor(card, raio, 1.0f, 1.0f, 1.0f, 0.08f * f);
+  } else {
+    float bgR = emFoco ? 0.19f : 0.12f;
+    float bgG = emFoco ? 0.21f : 0.13f;
+    float bgB = emFoco ? 0.26f : 0.16f;
+    gfx_cor(card, raio, bgR, bgG, bgB, 0.94f);
+  }
+
+  if ((painel || t->kind == DOM_KIND_BTN) && (emFoco || f > 0.05f)) {
+    float al = (emFoco ? 1.0f : f) * a * (t->kind == DOM_KIND_BTN ? 1.0f : 0.55f);
+    if (vidro && !ajustes_foco_acento()) {
+      gfx_anel_fora(card, raio, 2.0f, 2.5f, 1.0f, 1.0f, 1.0f, 0.92f * al);
+    } else {
+      gfx_anel_fora(card, raio, 2.0f, 3.0f, ar, ag, ab, al);
+    }
+  } else {
+    gfx_anel(card, raio, 1.0f, 1.0f, 1.0f, 1.0f, (painel && t->kind != DOM_KIND_BTN ? 0.16f : 0.07f) * a);
+  }
+
+  resolveIconColor(t->icon, t->iconColor, t->active, &ir, &ig, &ib);
+  icoRect = (GfxRect){ card.x + 20.0f, card.y + 18.0f, 32.0f, 32.0f };
+  if (!t->iconUrl[0] || !gfx_icone_url(icoRect, t->iconUrl, ir, ig, ib, a)) {
+    gfx_icone(icoRect, t->localAsset[0] ? t->localAsset : "aj_house", ir, ig, ib, a);
+  }
+
+  {
+    TxtLinha lbl = txt_linha_corta(TXT_ILHA_SUB, t->label, 188, 192, 204, 255, card.w - 78.0f);
+    txt_desenhar_alpha(lbl, card.x + 62.0f, card.y + 22.0f, a);
+  }
+
+  if (t->kind == DOM_KIND_INFO) {
+    TxtLinha val = txt_linha_corta(TXT_AJ_INSP, t->value, 246, 247, 250, 255, card.w - 40.0f);
+    txt_desenhar_alpha(val, card.x + 20.0f, card.y + card.h - 54.0f, a);
+  } else {
+    int isOn = eqNoCase(t->value, "ON");
+    int isAttiva = eqNoCase(t->value, "ATTIVA") || eqNoCase(t->value, "ACTIVE");
+    const char *badgeTxt = busyBtn ? "..." : t->value;
+    float pr, pg, pb, pa;
+    float badgeW, badgeH = 38.0f;
+    GfxRect pill;
+    TxtLinha lBadge;
+
+    if (isOn) { pr = 0.14f; pg = 0.72f; pb = 0.40f; pa = 0.95f; }
+    else if (isAttiva) { pr = ar; pg = ag; pb = ab; pa = 0.92f; }
+    else { pr = 1.0f; pg = 1.0f; pb = 1.0f; pa = 0.12f; }
+
+    {
+      int bw = txt_largura(TXT_AJ_CHIP, badgeTxt);
+      badgeW = (float)bw + 30.0f;
+      if (badgeW < 84.0f) badgeW = 84.0f;
+      if (badgeW > card.w - 40.0f) badgeW = card.w - 40.0f;
+    }
+    pill = (GfxRect){
+      card.x + card.w - 18.0f - badgeW,
+      card.y + card.h - 18.0f - badgeH,
+      badgeW,
+      badgeH
+    };
+    gfx_cor(pill, 0.5f, pr, pg, pb, pa * a);
+    lBadge = txt_linha_corta(TXT_AJ_CHIP, badgeTxt,
+                             (isOn || isAttiva) ? 255 : 210,
+                             (isOn || isAttiva) ? 255 : 213,
+                             (isOn || isAttiva) ? 255 : 220,
+                             255, pill.w - 14.0f);
+    txt_desenhar_alpha(lBadge,
+                       pill.x + (pill.w - (float)lBadge.w) * 0.5f,
+                       pill.y + (pill.h - (float)lBadge.h) * 0.5f,
+                       a);
+  }
+}
+
 void domotica_desenhar(Uint32 agora) {
   DomTile tiles[DOM_TILE_MAX];
   int nTiles, cols, hasData, inFlight, pressedId;
@@ -1084,8 +1194,6 @@ void domotica_desenhar(Uint32 agora) {
   float xDir = NV_TELA_W - NV_LEGACY_CONTENT_RIGHT;
   float availW = xDir - x0;
   float yCursor, cellW;
-  float ar, ag, ab;
-  int vidro = ajustes_vidro();
   int i;
   (void)agora;
 
@@ -1101,7 +1209,6 @@ void domotica_desenhar(Uint32 agora) {
 
   if (availW < 400.0f) availW = 400.0f;
   cols = clampInt(cols, DOM_COLS_MIN, DOM_COLS_MAX);
-  ajustes_acento(&ar, &ag, &ab);
 
   if (!menu_pilula_titulo()) {
     TxtLinha titulo = txt_linha_corta(TXT_ILHA_TITULO, i18n("Domótica"), 246, 247, 250, 255, availW);
@@ -1148,9 +1255,6 @@ void domotica_desenhar(Uint32 agora) {
     float rx = x0 + (float)t->col * (cellW + DOM_GAP);
     float ry = gGridTop + (float)t->row * (DOM_TILE_H + DOM_GAP) - gScrollY;
     GfxRect card = { rx, ry, rw, rh };
-    float raio = 20.0f / rh;
-    float ir, ig, ib;
-    GfxRect icoRect;
     float f = (i < DOM_TILE_MAX) ? gAnimFoco[i] : 0.0f;
     int emFoco = (t->kind == DOM_KIND_BTN && i == gFoco);
 
@@ -1176,78 +1280,216 @@ void domotica_desenhar(Uint32 agora) {
       ponteiro_alvo(card.x, card.y, card.w, card.h, ponteiroTile, NULL, i, 0);
     }
 
-    if (vidro) {
-      gfx_vidro_chip(card, raio, emFoco ? 0.16f : 0.08f, 1.0f);
-      if (f > 0.01f) gfx_cor(card, raio, 1.0f, 1.0f, 1.0f, 0.08f * f);
-    } else {
-      float bgR = emFoco ? 0.19f : 0.12f;
-      float bgG = emFoco ? 0.21f : 0.13f;
-      float bgB = emFoco ? 0.26f : 0.16f;
-      gfx_cor(card, raio, bgR, bgG, bgB, 0.94f);
-    }
-
-    if (t->kind == DOM_KIND_BTN && (emFoco || f > 0.05f)) {
-      float al = emFoco ? 1.0f : f;
-      if (vidro && !ajustes_foco_acento()) {
-        gfx_anel_fora(card, raio, 2.0f, 2.5f, 1.0f, 1.0f, 1.0f, 0.92f * al);
-      } else {
-        gfx_anel_fora(card, raio, 2.0f, 3.0f, ar, ag, ab, al);
-      }
-    } else {
-      gfx_anel(card, raio, 1.0f, 1.0f, 1.0f, 1.0f, 0.07f);
-    }
-
-    resolveIconColor(t->icon, t->iconColor, t->active, &ir, &ig, &ib);
-    icoRect = (GfxRect){ card.x + 20.0f, card.y + 18.0f, 32.0f, 32.0f };
-    if (!t->iconUrl[0] || !gfx_icone_url(icoRect, t->iconUrl, ir, ig, ib, 1.0f)) {
-      gfx_icone(icoRect, t->localAsset[0] ? t->localAsset : "aj_house", ir, ig, ib, 1.0f);
-    }
-
-    {
-      TxtLinha lbl = txt_linha_corta(TXT_ILHA_SUB, t->label, 188, 192, 204, 255, card.w - 78.0f);
-      txt_desenhar_alpha(lbl, card.x + 62.0f, card.y + 22.0f, 1.0f);
-    }
-
-    if (t->kind == DOM_KIND_INFO) {
-      TxtLinha val = txt_linha_corta(TXT_AJ_INSP, t->value, 246, 247, 250, 255, card.w - 40.0f);
-      txt_desenhar_alpha(val, card.x + 20.0f, card.y + card.h - 54.0f, 1.0f);
-    } else {
-      int isOn = eqNoCase(t->value, "ON");
-      int isAttiva = eqNoCase(t->value, "ATTIVA") || eqNoCase(t->value, "ACTIVE");
-      int busyBtn = (inFlight == 2 && pressedId == t->btnId);
-      const char *badgeTxt = busyBtn ? "..." : t->value;
-      float pr, pg, pb, pa;
-      float badgeW, badgeH = 38.0f;
-      GfxRect pill;
-      TxtLinha lBadge;
-
-      if (isOn) { pr = 0.14f; pg = 0.72f; pb = 0.40f; pa = 0.95f; }
-      else if (isAttiva) { pr = ar; pg = ag; pb = ab; pa = 0.92f; }
-      else { pr = 1.0f; pg = 1.0f; pb = 1.0f; pa = 0.12f; }
-
-      {
-        int bw = txt_largura(TXT_AJ_CHIP, badgeTxt);
-        badgeW = (float)bw + 30.0f;
-        if (badgeW < 84.0f) badgeW = 84.0f;
-        if (badgeW > card.w - 40.0f) badgeW = card.w - 40.0f;
-      }
-      pill = (GfxRect){
-        card.x + card.w - 18.0f - badgeW,
-        card.y + card.h - 18.0f - badgeH,
-        badgeW,
-        badgeH
-      };
-      gfx_cor(pill, 0.5f, pr, pg, pb, pa);
-      lBadge = txt_linha_corta(TXT_AJ_CHIP, badgeTxt,
-                               (isOn || isAttiva) ? 255 : 210,
-                               (isOn || isAttiva) ? 255 : 213,
-                               (isOn || isAttiva) ? 255 : 220,
-                               255, pill.w - 14.0f);
-      txt_desenhar_alpha(lBadge,
-                         pill.x + (pill.w - (float)lBadge.w) * 0.5f,
-                         pill.y + (pill.h - (float)lBadge.h) * 0.5f,
-                         1.0f);
-    }
+    drawCard(t, card, emFoco, f, inFlight == 2 && pressedId == t->btnId, 0, 1.0f);
   }
   gfx_sem_recorte();
+}
+
+/* ---------------- Domotica panel inside the player ----------------
+ * Same items as the full screen, reflowed to two columns (dompainel.h) in the
+ * body of the player island (plrilha.h), over the running video. Data, polling
+ * and commands are the ones of the screen; focus and scroll are its own. */
+#define DP_LARG     820.0f
+#define DP_PAD      40.0f
+#define DP_TIT_H    72.0f
+#define DP_PAD_BASE 28.0f
+#define DP_OK_MS    700u      /* a held OK is one press, with or without key repeat */
+
+static int     dpAberto, dpFoco = -1, dpOkPreso;
+static Uint32  dpOkEm;
+static float   dpAnim, dpScroll, dpFocoA[DOM_TILE_MAX];
+static DomTile dpTiles[DOM_TILE_MAX];          /* UI-thread copy of gTiles */
+static DomPainelItem dpItens[DOM_TILE_MAX];
+static int     dpN, dpTemDados, dpOcupadoId = -1;
+static float   dpAlt;
+static char    dpErro[160];
+
+static float dpLargura(void) {
+  float max = NV_VTELA_W - NV_ILHA_MARGEM_D * 2.0f;
+  return DP_LARG < max ? DP_LARG : max;
+}
+static float dpVisivelMax(void) {
+  return NV_VTELA_H - NV_ILHA_Y - 64.0f - 48.0f - DP_TIT_H - DP_PAD_BASE;
+}
+static float dpVisivel(void) {
+  float max = dpVisivelMax(), h = dpN > 0 ? dpAlt : 72.0f;
+  return h < max ? h : max;
+}
+
+/* Copies the shared data and keeps the focus on the same item across refreshes. */
+static void dpSincronizar(void) {
+  DomTile antes;
+  DomPainelEnt ent[DOM_TILE_MAX];
+  int temAntes = dpFoco >= 0 && dpFoco < dpN, i, n, cols;
+  if (temAntes) antes = dpTiles[dpItens[dpFoco].src];
+  SDL_LockMutex(mtx());
+  n = gNTiles;
+  cols = gGridCols;
+  if (n > 0) memcpy(dpTiles, gTiles, (size_t)n * sizeof *dpTiles);
+  dpTemDados = gHasData;
+  dpOcupadoId = gInFlight == 2 ? gPressedId : -1;
+  snprintf(dpErro, sizeof dpErro, "%s", gErrMsg);
+  gPendingErrToast = 0;       /* shown in the panel itself */
+  SDL_UnlockMutex(mtx());
+  for (i = 0; i < n; i++) {
+    ent[i].kind = dpTiles[i].kind;
+    ent[i].wide = dpTiles[i].colSpan * 2 > cols;
+  }
+  dpN = dompainel_montar(ent, n, dpLargura() - DP_PAD * 2.0f, dpItens, &dpAlt);
+#define DP_MESMO(j) (dompainel_cartao(dpItens[j].kind) && dpTiles[dpItens[j].src].kind == antes.kind && \
+                     dpTiles[dpItens[j].src].btnId == antes.btnId && \
+                     (antes.kind == DOM_KIND_BTN || !strcmp(dpTiles[dpItens[j].src].label, antes.label)))
+  if (temAntes && !(dpFoco < dpN && DP_MESMO(dpFoco))) {
+    dpFoco = -1;
+    for (i = 0; i < dpN; i++) if (DP_MESMO(i)) { dpFoco = i; break; }
+  } else if (!temAntes) dpFoco = -1;
+#undef DP_MESMO
+  if (dpFoco < 0) for (i = 0; i < dpN; i++) if (dpItens[i].kind == DP_BTN) { dpFoco = i; break; }
+  if (dpFoco < 0) for (i = 0; i < dpN; i++) if (dompainel_cartao(dpItens[i].kind)) { dpFoco = i; break; }
+}
+
+void domotica_painel_abrir(void) {
+  if (dpAberto || !ajustes_domotica_url()[0]) return;
+  domotica_iniciar();         /* fresh state: never act on an old ON/OFF */
+  dpAberto = 1;
+  dpN = 0; dpFoco = -1; dpScroll = 0.0f; dpErro[0] = 0;
+  memset(dpFocoA, 0, sizeof dpFocoA);
+  dpOkPreso = 1;              /* the OK that opened the panel is still down */
+  dpOkEm = SDL_GetTicks();
+}
+int  domotica_painel_aberto(void) { return dpAberto; }
+void domotica_painel_fechar(void) { dpAberto = 0; }
+
+static void dpAcionar(void) {
+  const DomTile *t;
+  int ocupado;
+  if (dpFoco < 0 || dpFoco >= dpN) return;
+  t = &dpTiles[dpItens[dpFoco].src];
+  if (t->kind != DOM_KIND_BTN) return;
+  SDL_LockMutex(mtx());
+  ocupado = gInFlight == 2;   /* one command at a time: a toggle sent twice undoes itself */
+  SDL_UnlockMutex(mtx());
+  if (!ocupado) dispatchRequest(1, t->btnId);
+}
+
+void domotica_painel_evento(const SDL_Event *e) {
+  SDL_Keycode k;
+  int sc, ok, v = -1;
+  if (!e || (e->type != SDL_KEYDOWN && e->type != SDL_KEYUP)) return;
+  k = e->key.keysym.sym;
+  sc = e->key.keysym.scancode;
+  ok = k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SELECT || k == SDLK_SPACE;
+  if (e->type == SDL_KEYUP) { if (ok) dpOkPreso = 0; return; }
+  if (sc == NV_SCANCODE_BACK || k == SDLK_AC_BACK || k == SDLK_ESCAPE ||
+      k == SDLK_BACKSPACE || k == SDLK_DELETE) {
+    dpAberto = 0;
+    return;
+  }
+  if (ok) {
+    Uint32 agora = SDL_GetTicks();
+    /* A lost KEYUP must not lock the panel: a pause in the OKs also releases it. */
+    int solto = !dpOkPreso || (!e->key.repeat && agora - dpOkEm > DP_OK_MS);
+    dpOkPreso = 1;
+    dpOkEm = agora;
+    if (solto && !e->key.repeat) dpAcionar();
+    return;
+  }
+  dpOkPreso = 0;
+  if (k == SDLK_LEFT) v = dompainel_vizinho(dpItens, dpN, dpFoco, -1, 0);
+  else if (k == SDLK_RIGHT) v = dompainel_vizinho(dpItens, dpN, dpFoco, 1, 0);
+  else if (k == SDLK_UP) v = dompainel_vizinho(dpItens, dpN, dpFoco, 0, -1);
+  else if (k == SDLK_DOWN) v = dompainel_vizinho(dpItens, dpN, dpFoco, 0, 1);
+  if (v >= 0) dpFoco = v;
+}
+
+void domotica_painel_atualizar(float dt, Uint32 agora) {
+  int i;
+  float vis, max, alvo;
+  if (dpAberto && (!player_aberto() || player_mini_ativo() || player_retido())) dpAberto = 0;
+  dpAnim = anim_mola(dpAnim, dpAberto ? 1.0f : 0.0f, dt, dpAberto ? NV_MOLA_FOCO : NV_MOLA_DESFOCO);
+  if (!dpAberto) return;
+  pollStep(agora);
+  dpSincronizar();
+  for (i = 0; i < DOM_TILE_MAX; i++)
+    dpFocoA[i] = anim_mola(dpFocoA[i], i == dpFoco ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
+  vis = dpVisivel();
+  max = dpAlt > vis ? dpAlt - vis : 0.0f;
+  alvo = dpScroll;
+  if (dpFoco >= 0 && dpFoco < dpN) {
+    const DomPainelItem *it = &dpItens[dpFoco];
+    float folga = DP_SEC_H + DP_GAP;      /* the heading above stays in sight */
+    if (it->y - folga < alvo) alvo = it->y - folga;
+    if (it->y + it->h > alvo + vis) alvo = it->y + it->h - vis;
+  }
+  if (alvo > max) alvo = max;
+  if (alvo < 0.0f) alvo = 0.0f;
+  dpScroll = ajustes_animacoes_reduzidas() ? alvo : anim_mola(dpScroll, alvo, dt, NV_MOLA_FOCO);
+}
+
+static void dpPonteiroItem(int i, int b) { (void)b; if (i >= 0 && i < dpN) dpFoco = i; }
+static void dpPonteiroFora(int a, int b) { (void)a; (void)b; dpAberto = 0; }
+
+static void dpCorpo(GfxRect c, float a, void *u) {
+  GfxRect ilha = { c.x, c.y - 64.0f, c.w, c.h + 64.0f };
+  float x0 = c.x + DP_PAD, w = c.w - DP_PAD * 2.0f, topo = c.y + DP_TIT_H, vis = dpVisivel();
+  int i, ptr = dpAberto && a > 0.5f && ponteiro_ativo();
+  TxtLinha tit;
+  (void)u;
+  plrilha_rect(&ilha);
+  if (ptr) {
+    ponteiro_alvo(0, 0, NV_VTELA_W, NV_VTELA_H, NULL, dpPonteiroFora, 0, 0);
+    ponteiro_alvo(ilha.x, ilha.y, ilha.w, ilha.h, NULL, NULL, 0, 0);
+  }
+  tit = txt_linha(TXT_ILHA_PERGUNTA, i18n("Domótica"), 243, 242, 239, 255);
+  txt_desenhar_alpha(tit, x0, c.y + 16.0f, a);
+  if (dpErro[0]) {
+    TxtLinha er = txt_linha_corta(TXT_ILHA_TEXTO, dpErro, 240, 128, 128, 255, w - (float)tit.w - 28.0f);
+    txt_desenhar_alpha(er, x0 + w - (float)er.w, c.y + 16.0f + ((float)tit.h - (float)er.h) * 0.5f, a);
+  }
+  if (!dpN) {
+    if (!dpErro[0])
+      txt_desenhar_alpha(txt_linha_corta(TXT_ILHA_TEXTO, i18n(dpTemDados ? "Nenhum item configurado." : "Carregando"),
+                                         196, 198, 204, 255, w), x0, topo + 12.0f, a);
+    return;
+  }
+  /* 8 px of slack for the focus ring, never past the (still growing) island. */
+  { float y0 = topo - 8.0f, y1 = topo + vis + 8.0f, fim = ilha.y + ilha.h;
+    if (y1 > fim) y1 = fim;
+    if (y1 <= y0) return;
+    gfx_recorte(c.x, y0, c.w, y1 - y0); }
+  for (i = 0; i < dpN; i++) {
+    const DomPainelItem *it = &dpItens[i];
+    const DomTile *t = &dpTiles[it->src];
+    GfxRect r = { x0 + it->x, topo + it->y - dpScroll, it->w, it->h };
+    if (r.y + r.h < topo - 8.0f || r.y > topo + vis + 8.0f) continue;
+    if (it->kind == DP_TEXT) {
+      TxtLinha l = txt_linha_corta(TXT_G26B, t->label, 236, 239, 246, 255, r.w);
+      float fx = r.x + (float)l.w + 20.0f;
+      txt_desenhar_alpha(l, r.x, r.y + (r.h - (float)l.h) * 0.5f, a);
+      if (fx < r.x + r.w) gfx_cor((GfxRect){ fx, r.y + r.h * 0.5f - 1.0f, r.x + r.w - fx, 2.0f }, 0.0f, 1, 1, 1, 0.16f * a);
+    } else if (it->kind == DP_HLINE) {
+      gfx_cor(r, 0.0f, 1, 1, 1, 0.16f * a);
+    } else {
+      float py = r.y < topo ? topo : r.y, pb = r.y + r.h > topo + vis ? topo + vis : r.y + r.h;
+      drawCard(t, r, i == dpFoco, dpFocoA[i], t->kind == DOM_KIND_BTN && t->btnId == dpOcupadoId, 1, a);
+      if (ptr && pb > py) ponteiro_alvo(r.x, py, r.w, pb - py, dpPonteiroItem, NULL, i, 0);
+    }
+  }
+  gfx_recorte(ilha.x, ilha.y, ilha.w, ilha.h);
+}
+
+void domotica_painel_desenhar(void) {
+  ESCALA_INI();
+  if (dpAnim > 0.005f)
+    gfx_veu_css((GfxRect){ 0, 0, NV_VTELA_W, NV_VTELA_H }, plrilha_direita() ? 3 : 2, 1.38f, 1.0f, 0.42f * dpAnim);
+  if (dpAberto) {             /* closing: the island shrinks with the last body */
+    PlrIlhaPedido p;
+    memset(&p, 0, sizeof p);
+    p.w = dpLargura();
+    p.h = DP_TIT_H + dpVisivel() + DP_PAD_BASE;
+    p.corpo = dpCorpo;
+    p.video = 1;
+    plrilha_pedir(&p);
+  }
+  ESCALA_FIM();
 }
