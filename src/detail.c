@@ -2661,8 +2661,8 @@ static int temMais(void) {
   return 0;
 }
 static int nBotoesTodos(void) {
-  return (ehSerie() ? 3 : 4) + (temInicio() ? 1 : 0) + (temLembrar() ? 1 : 0)
-         + (temMais() ? 1 : 0);
+  return (ehSerie() ? 3 : 4) + (temInicio() ? 1 : 0) + (temTrailer() ? 1 : 0)
+         + (temLembrar() ? 1 : 0) + (temMais() ? 1 : 0);
 }
 
 static int acoesAgrupadas(void) {
@@ -2672,7 +2672,9 @@ static int acoesAgrupadas(void) {
 }
 
 static int nBotoes(void) {
-  return acoesAgrupadas() && !maisAcoes ? 2 + (temInicio() ? 1 : 0) : nBotoesTodos();
+  return acoesAgrupadas() && !maisAcoes
+      ? 2 + (temInicio() ? 1 : 0) + (temTrailer() ? 1 : 0)
+      : nBotoesTodos();
 }
 
 // Que ACAO esta na posicao `n` da linha. As acoes tem numeros fixos (0
@@ -2691,6 +2693,10 @@ static int acaoEm(int n) {
   if (n == 0) return ACAO_PRIMARIO;
   if (temInicio()) {
     if (n == 1) return ACAO_INICIO;
+    n--;
+  }
+  if (temTrailer()) {
+    if (n == 1) return ACAO_TRAILER;
     n--;
   }
   if (acoesAgrupadas() && n > 0) {
@@ -3155,6 +3161,8 @@ static void detail_evento_(const SDL_Event *e) {
         const CatItem *ci = cat_item(idx);
         pedAssistido = 1;
         snprintf(pedAssistidoId, sizeof pedAssistidoId, "%s", ci ? ci->imdb : "");
+      } else if (acao == ACAO_TRAILER) {
+        tocarTrailerCheio(0);
       } else if (acao == ACAO_MAIS) {
         int d[DMAIS_N];
         maisDisponiveis(d);
@@ -3333,7 +3341,10 @@ static void detail_evento_(const SDL_Event *e) {
       k == SDLK_DELETE) {
     pessoaBuscaCancelar();
     if (comPicando) comentariosVoltar();
-    else if (acoesAgrupadas() && maisAcoes && nivel == 0) { maisAcoes = 0; botao = temInicio() ? 1 : 0; }
+    else if (acoesAgrupadas() && maisAcoes && nivel == 0) {
+      maisAcoes = 0;
+      botao = (temInicio() ? 1 : 0) + (temTrailer() ? 1 : 0);
+    }
     else if (nivel > 0) nivel = 0;
     else if (carro && carCheia) carCheia = 0;   // tela cheia no topo -> cartao
     else if (nVolta > 0) { pedAbrir = voltaPilha[--nVolta]; voltando = 1; }   // volta ao titulo de onde veio
@@ -3395,7 +3406,7 @@ static void detail_evento_(const SDL_Event *e) {
       else if (carro && !carCheia && carPos > 0) carPasso(-1);
       else if (!(carro && carCheia)) pediuMenu = 1;
     }
-    if (acoesAgrupadas()) maisAcoes = nivel == 0 && botao >= 1 + (temInicio() ? 1 : 0);
+    if (acoesAgrupadas()) maisAcoes = nivel == 0 && botao >= 1 + (temInicio() ? 1 : 0) + (temTrailer() ? 1 : 0);
     return;
   }
   // A guarda que existia aqui bloqueava DESCER das abas sempre que a aba
@@ -4356,6 +4367,8 @@ static void desenhaBotao(GfxRect r, const char *rot, int icone, int focado, floa
       // so `progresso >= 90`, e filme visto em outro aparelho (ou marcado pelo
       // menu do cartaz, que zera o progresso) ficava com o olho riscado.
       gfx_icone(ig, cat_visto(cat_item(idx)) ? "visto" : "naovisto", ic, ic, ic, a);
+    } else if (icone == ACAO_TRAILER) {
+      gfx_icone(ig, "trailer", ic, ic, ic, a);
     } else if (icone == ACAO_MAIS) {
       // RETICENCIAS do Lucide: o "tem mais aqui" de qualquer interface.
       gfx_icone(ig, "aj_ellipsis", ic, ic, ic, a);
@@ -4963,7 +4976,7 @@ static void heroWeb(float a, float desloc) {
 
   { float cyBtn = yAcoes + NV_DETW2_BTN_H * 0.5f;
     if (acoesAgrupadas()) {
-      int grupo = 1 + (temInicio() ? 1 : 0);
+      int grupo = 1 + (temInicio() ? 1 : 0) + (temTrailer() ? 1 : 0);
       maisAcoes = nivel == 0 && botao >= grupo;
     }
     int nb = 0, n = nBotoes();
@@ -5023,6 +5036,17 @@ static void heroWeb(float a, float desloc) {
       } else desenhaSecundario(rs, rotIni, selIni, a);
       if (a > 0.3f) ponteiro_alvo(rs.x, rs.y, rs.w, rs.h, ponteiroDetalhe, NULL, -1, nb);
       bx += rs.w + NV_DETW2_BTN_GAP; nb++;
+    }
+    if (temTrailer()) {
+      int foc = nivel == 0 && botao == nb;
+      float ext = foc ? det_foco_extra(NV_DETW2_CIRC, NV_DETW2_FOCO_SY) : 0.0f;
+      bx += ext;
+      GfxRect rs = { bx, cyBtn - NV_DETW2_CIRC * 0.5f,
+                     NV_DETW2_CIRC, NV_DETW2_CIRC };
+      if (detalheRetrato()) rs = heroAcaoRect(&bx, &cyBtn, rs.w, rs.h);
+      desenhaBotao(rs, NULL, ACAO_TRAILER, foc, a);
+      if (a > 0.3f) ponteiro_alvo(rs.x, rs.y, rs.w, rs.h, ponteiroDetalhe, NULL, -1, nb);
+      bx += det_avanco(NV_DETW2_CIRC, foc, NV_DETW2_FOCO_SY, NV_DETW2_BTN_GAP); nb++;
     }
     if (temLembrar() && !acoesAgrupadas()) {
       const CatItem *ciL = cat_item(idx);
